@@ -2,13 +2,20 @@
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
-import { db, migrate, r2, audit, nextRef, allocatePayment, APP_ROOT, CPWD_OUT, docsDb, liveDb } from './db.js';
+import { db, migrate, r2, audit, actor, nextRef, allocatePayment, APP_ROOT, CPWD_OUT, docsDb, liveDb } from './db.js';
 import { router as tenders, tenderDetail } from './tenders.js';
+import { router as auth, requireUser, requireUserPage, requireAdmin, sweepSessions, cleanContact, makeUsername, hashPassword, passwordProblem } from './auth.js';
 
 migrate();
+sweepSessions();
 const app = express();
 const PORT = Number(process.env.PORT) || 4100;
 app.use(express.json({ limit: '25mb' }));
+app.set('trust proxy', 'loopback');
+
+// sign-in routes are open; every other API route and the tender dossiers need a signed-in user
+app.use('/api/auth', auth);
+app.use('/api', requireUser);
 
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const shiftDays = (isoDate, n) => { const d = new Date(`${isoDate}T12:00:00`); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
@@ -56,7 +63,7 @@ app.get('/api/meta', (req, res) => {
 app.post('/api/notes', (req, res) => {
   const body = String(req.body?.body || '').trim();
   if (!body) return bad(res, 'Write the note first.');
-  db.prepare('INSERT INTO site_notes(project_id, body, created_by) VALUES (?,?,?)').run(req.body.project_id || null, body, 'owner');
+  db.prepare('INSERT INTO site_notes(project_id, body, created_by) VALUES (?,?,?)').run(req.body.project_id || null, body, actor());
   res.json({ ok: true });
 });
 app.post('/api/notes/:id/acknowledge', (req, res) => {
@@ -242,8 +249,8 @@ app.post('/api/expenses', (req, res) => {
   const entry = nextRef('expenses', 'entry_id', 'EXP', Number(b.bill_date.slice(0, 4)));
   db.prepare(`INSERT INTO expenses(entry_id, project_id, vendor_id, bill_date, type, invoice_no, description, hsn, qty, unit, rate,
       taxable, gst_pct, gst_amount, total, tds, net_payable, status, created_by)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'pending','owner')`).run(entry, b.project_id, vendor.id, b.bill_date, b.type || 'MATERIAL',
-    invoice, String(b.description || '').trim(), b.hsn || null, qty, b.unit || '', rate, taxable, gstPct, gstAmt, total, tds, r2(total - tds));
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'pending',?)`).run(entry, b.project_id, vendor.id, b.bill_date, b.type || 'MATERIAL',
+    invoice, String(b.description || '').trim(), b.hsn || null, qty, b.unit || '', rate, taxable, gstPct, gstAmt, total, tds, r2(total - tds), actor());
   audit('entered', 'expense', entry, `${vendor.name}, invoice ${invoice}, ${total}`);
   res.json({ entry_id: entry, total });
 });
@@ -325,7 +332,7 @@ app.post('/api/pos', (req, res) => {
   const terms = b.terms ?? db.prepare("SELECT value FROM settings WHERE key='po_terms'").get()?.value ?? '';
   db.transaction(() => {
     const id = db.prepare(`INSERT INTO purchase_orders(po_id, project_id, vendor_id, po_date, subject, status, terms, created_by)
-      VALUES (?,?,?,?,?,'pending',?,'owner')`).run(poId, b.project_id, b.vendor_id, isDate(b.po_date) ? b.po_date : today(), String(b.subject || '').trim() || items[0].description, terms).lastInsertRowid;
+      VALUES (?,?,?,?,?,'pending',?,?)`).run(poId, b.project_id, b.vendor_id, isDate(b.po_date) ? b.po_date : today(), String(b.subject || '').trim() || items[0].description, terms, actor()).lastInsertRowid;
     const ins = db.prepare('INSERT INTO po_items(po_id, description, hsn, qty, unit, rate, gst_pct) VALUES (?,?,?,?,?,?,?)');
     for (const i of items) ins.run(id, i.description.trim(), i.hsn || null, Number(i.qty), i.unit || '', Number(i.rate), Number(i.gst_pct) || 0);
   })();
@@ -359,7 +366,7 @@ app.post('/api/grns', (req, res) => {
   const grnId = nextRef('grns', 'grn_id', 'GRN');
   db.transaction(() => {
     const id = db.prepare(`INSERT INTO grns(grn_id, po_id, received_date, received_by, vehicle_no, status, note) VALUES (?,?,?,?,?,'pending',?)`)
-      .run(grnId, po.id, isDate(b.received_date) ? b.received_date : today(), 'owner', String(b.vehicle_no || ''), String(b.note || '')).lastInsertRowid;
+      .run(grnId, po.id, isDate(b.received_date) ? b.received_date : today(), actor(), String(b.vehicle_no || ''), String(b.note || '')).lastInsertRowid;
     const ins = db.prepare('INSERT INTO grn_items(grn_id, po_item_id, qty) VALUES (?,?,?)');
     for (const l of lines) ins.run(id, l.po_item_id, Number(l.qty));
   })();
@@ -383,7 +390,7 @@ app.post('/api/indents', (req, res) => {
   const ref = nextRef('indents', 'indent_id', 'IND');
   db.transaction(() => {
     const id = db.prepare(`INSERT INTO indents(indent_id, project_id, requested_by, raised_on, needed_by, status, note) VALUES (?,?,?,?,?,'open',?)`)
-      .run(ref, b.project_id, 'owner', today(), isDate(b.needed_by) ? b.needed_by : null, String(b.note || '')).lastInsertRowid;
+      .run(ref, b.project_id, actor(), today(), isDate(b.needed_by) ? b.needed_by : null, String(b.note || '')).lastInsertRowid;
     const ins = db.prepare('INSERT INTO indent_items(indent_id, description, qty, unit) VALUES (?,?,?,?)');
     for (const i of items) ins.run(id, i.description.trim(), Number(i.qty), i.unit || '');
   })();
@@ -459,8 +466,8 @@ app.post('/api/attendance/day', (req, res) => {
       db.prepare('DELETE FROM attendance_entries WHERE batch_id = ?').run(id);
     } else {
       ref = nextRef('attendance_batches', 'batch_id', 'ATB', Number(b.date.slice(0, 4)));
-      id = db.prepare("INSERT INTO attendance_batches(batch_id, project_id, vendor_id, work_date, status, submitted_by) VALUES (?,?,?,?,'pending','owner')")
-        .run(ref, b.project_id, b.vendor_id, b.date).lastInsertRowid;
+      id = db.prepare("INSERT INTO attendance_batches(batch_id, project_id, vendor_id, work_date, status, submitted_by) VALUES (?,?,?,?,'pending',?)")
+        .run(ref, b.project_id, b.vendor_id, b.date, actor()).lastInsertRowid;
     }
     const ins = db.prepare('INSERT INTO attendance_entries(batch_id, worker_id, shift, ot_hours, amount) VALUES (?,?,?,?,?)');
     for (const e of present) {
@@ -939,7 +946,7 @@ app.get('/api/masters', (req, res) => {
     company: db.prepare('SELECT * FROM company WHERE id = 1').get() || {},
     gstins: db.prepare('SELECT * FROM gstins ORDER BY is_default DESC, state').all(),
     bank_accounts: db.prepare('SELECT * FROM bank_accounts ORDER BY id').all(),
-    users: db.prepare('SELECT * FROM users ORDER BY id').all(),
+    users: db.prepare("SELECT id, name, username, role, email, phone, active, last_login_at, (password_hash IS NOT NULL AND password_hash <> '') can_sign_in FROM users ORDER BY active DESC, id").all(),
     hsn: db.prepare('SELECT * FROM hsn_codes ORDER BY description').all(),
     vendors: db.prepare(`SELECT v.*, (SELECT COUNT(*) FROM expenses e WHERE e.vendor_id = v.id) bills FROM vendors v ORDER BY v.name`).all(),
     po_terms: db.prepare("SELECT value FROM settings WHERE key='po_terms'").get()?.value || '',
@@ -1011,13 +1018,37 @@ app.post('/api/masters/hsn', (req, res) => {
   res.json({ ok: true });
 });
 
-app.post('/api/masters/users', (req, res) => {
+const ROLES = ['Admin', 'Accountant', 'Site engineer', 'Stores'];
+const activeAdmins = (exceptId = 0) => db.prepare("SELECT COUNT(*) c FROM users WHERE role = 'Admin' AND active = 1 AND password_hash IS NOT NULL AND id <> ?").get(exceptId).c;
+
+// Adds a user, or edits one when an id is sent. Only admins manage who can sign in.
+app.post('/api/masters/users', requireAdmin, (req, res) => {
   const b = req.body || {};
-  const username = String(b.username || '').trim().toLowerCase();
-  if (!String(b.name || '').trim() || !/^[a-z0-9._-]{3,}$/.test(username)) return bad(res, 'Enter a name and a username of at least 3 letters or digits.');
-  if (db.prepare('SELECT 1 FROM users WHERE username = ?').get(username)) return bad(res, 'That username is taken.', 409);
-  db.prepare('INSERT INTO users(name, username, role, email) VALUES (?,?,?,?)').run(b.name.trim(), username, b.role || 'Site engineer', b.email || '');
-  audit('added', 'user', username, b.role || '');
+  const name = String(b.name || '').trim();
+  if (!name) return bad(res, 'Enter the person\'s name.');
+  const role = ROLES.includes(b.role) ? b.role : 'Site engineer';
+  const id = Number(b.id) || 0;
+  const c = cleanContact(b, id);
+  if (c.error) return bad(res, c.error);
+  const pw = String(b.password || '');
+  if (!id || pw) { const p = passwordProblem(pw); if (p) return bad(res, id ? p : `${p} The person can change it after signing in.`); }
+  if (id) {
+    const u = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+    if (!u) return bad(res, 'That user no longer exists.', 404);
+    const active = b.active === undefined ? u.active : (b.active ? 1 : 0);
+    // the office must always keep one admin who can sign in
+    if (u.role === 'Admin' && (role !== 'Admin' || !active) && activeAdmins(id) === 0) return bad(res, 'Keep at least one active admin. Make someone else an admin first.');
+    if (u.id === req.user.id && !active) return bad(res, 'You cannot switch off your own sign-in.');
+    db.prepare('UPDATE users SET name=?, role=?, email=?, phone=?, active=? WHERE id=?').run(name, role, c.email, c.phone, active, id);
+    if (pw) db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(hashPassword(pw), id);
+    // a reset password or a switched-off account signs that person out everywhere
+    if (pw || !active) db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
+    audit('updated', 'user', u.username, [pw && 'password reset', !active && 'sign-in switched off', u.role !== role && `role ${role}`].filter(Boolean).join(', '));
+  } else {
+    const username = makeUsername(name, c.email);
+    db.prepare('INSERT INTO users(name, username, role, email, phone, password_hash) VALUES (?,?,?,?,?,?)').run(name, username, role, c.email, c.phone, hashPassword(pw));
+    audit('added', 'user', username, role);
+  }
   res.json({ ok: true });
 });
 
@@ -1031,7 +1062,7 @@ app.use('/api/tenders', tenders);
 app.use('/api', (req, res) => bad(res, 'No such endpoint.', 404));
 
 const dossiers = path.join(CPWD_OUT, 'dossiers');
-if (fs.existsSync(dossiers)) app.use('/dossiers', express.static(dossiers, { maxAge: '1h' }));
+if (fs.existsSync(dossiers)) app.use('/dossiers', requireUserPage, express.static(dossiers, { maxAge: '1h' }));
 
 const dist = path.join(APP_ROOT, 'web', 'dist');
 if (fs.existsSync(dist)) {

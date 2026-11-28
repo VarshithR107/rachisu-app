@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Plus } from 'lucide-react';
+import { KeyRound, Mail, Plus, Smartphone } from 'lucide-react';
 import { api, useApi, useScope } from '../api';
 import { Field, Load, Modal, Page, Panel, Pill, Tabs, useForm, useTab } from '../components/ui';
-import { acct, inr } from '../lib/format';
+import { acct, date, inr } from '../lib/format';
 import { Workers } from './Attendance';
 
 /** A modal form that posts to one masters endpoint. */
@@ -76,6 +76,87 @@ function PoTerms({ value, reload }: { value: string; reload: () => void }) {
   );
 }
 
+const ROLES = ['Admin', 'Accountant', 'Site engineer', 'Stores'];
+const phoneOut = (p: string) => (p ? `+91 ${p.slice(0, 5)} ${p.slice(5)}` : '');
+
+/** Who can sign in, with what, and when they last did. Only admins can change it. */
+function Users({ d, onEdit }: { d: any; onEdit: (row: any) => void }) {
+  const { user } = useScope();
+  const admin = user.role === 'Admin';
+  return (
+    <>
+      <Panel title="Users" note={admin ? 'People sign in with the email or mobile number entered here' : 'Only an admin can add users or reset passwords'}
+        actions={admin && <button className="btn primary sm" onClick={() => onEdit({ name: '', email: '', phone: '', role: 'Site engineer', password: '' })}><Plus aria-hidden />Add a user</button>}>
+        <div className="tbl-wrap free"><table className="tbl">
+          <thead><tr><th>Name</th><th>Role</th><th>Signs in with</th><th>Last signed in</th><th>Status</th>{admin && <th />}</tr></thead>
+          <tbody>{d.users.map((u: any) => (
+            <tr key={u.id} className={u.active ? '' : 'off'}>
+              <td>{u.name}{u.id === user.id && <span className="you">You</span>}</td>
+              <td>{u.role}</td>
+              <td><div className="signs-in">
+                {u.email && <span><Mail aria-hidden />{u.email}</span>}
+                {u.phone && <span><Smartphone aria-hidden />{phoneOut(u.phone)}</span>}
+                {!u.email && !u.phone && <span className="muted">Nothing entered</span>}
+              </div></td>
+              <td className="nowrap">{u.last_login_at ? date(u.last_login_at.slice(0, 10)) : <span className="muted">Never</span>}</td>
+              <td>{!u.active ? <Pill s="rejected" label="Switched off" /> : u.can_sign_in ? <Pill s="active" label="Can sign in" /> : <Pill s="pending" label="No password yet" />}</td>
+              {admin && <td><button className="btn quiet sm" onClick={() => onEdit({ ...u, email: u.email || '', phone: u.phone || '', password: '', active: Boolean(u.active) })}>Edit</button></td>}
+            </tr>
+          ))}</tbody>
+        </table></div>
+      </Panel>
+      <MyPassword />
+    </>
+  );
+}
+
+function UserForm({ row, onClose, onDone }: { row: any; onClose: () => void; onDone: () => void }) {
+  const { toast, user } = useScope();
+  const f = useForm(row);
+  const editing = Boolean(row.id);
+  const save = () => f.run(async () => {
+    await api('masters/users', { body: f.v });
+    toast(editing ? `${f.v.name} saved${f.v.password ? ', with the new password' : ''}` : `${f.v.name} can now sign in`);
+    onDone();
+  });
+  return (
+    <Modal title={editing ? `Edit ${row.name}` : 'Add a user'} onClose={onClose}
+      footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={f.busy} onClick={save}>{editing ? 'Save changes' : 'Add user'}</button></>}>
+      {f.error && <div className="err">{f.error}</div>}
+      <div className="form">
+        <Field label="Name"><input value={f.v.name} onChange={f.set('name')} autoComplete="off" /></Field>
+        <Field label="Role"><select value={f.v.role} onChange={f.set('role')}>{ROLES.map((r) => <option key={r}>{r}</option>)}</select></Field>
+        <Field label="Email" hint="Can sign in with this"><input type="email" value={f.v.email} onChange={f.set('email')} autoComplete="off" spellCheck={false} /></Field>
+        <Field label="Mobile number" hint="Or with this, 10 digits"><input type="tel" inputMode="tel" value={f.v.phone} onChange={f.set('phone')} autoComplete="off" placeholder="98450 12345" /></Field>
+        <Field label={editing ? 'New password' : 'Password'} full hint={editing ? 'Leave blank to keep the current one. Setting one signs them out everywhere.' : 'At least 8 characters with letters and numbers. Tell them in person; they can change it later.'}>
+          <input type="text" value={f.v.password} onChange={f.set('password')} autoComplete="new-password" spellCheck={false} />
+        </Field>
+        {editing && row.id !== user.id && (
+          <label className="field full check-row"><span><input type="checkbox" checked={f.v.active} onChange={(e) => f.setV((s: any) => ({ ...s, active: e.target.checked }))} /> Allowed to sign in</span>
+            <span className="hint">Switching this off signs them out at once. Their entries stay in the books and the audit trail.</span></label>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+function MyPassword() {
+  const { toast } = useScope();
+  const f = useForm({ current: '', next: '' });
+  const save = () => f.run(async () => { await api('auth/password', { body: f.v }); f.setV({ current: '', next: '' }); toast('Password changed. Other devices are signed out.'); });
+  return (
+    <Panel title="Your password" note="Changing it signs you out on every other device" pad>
+      {f.error && <div className="err">{f.error}</div>}
+      <form className="form" onSubmit={(e) => { e.preventDefault(); save(); }}>
+        <input type="text" autoComplete="username" hidden readOnly />
+        <Field label="Current password"><input type="password" value={f.v.current} onChange={f.set('current')} autoComplete="current-password" /></Field>
+        <Field label="New password" hint="At least 8 characters, letters and numbers"><input type="password" value={f.v.next} onChange={f.set('next')} autoComplete="new-password" /></Field>
+        <div className="full"><button className="btn primary" disabled={f.busy || !f.v.current || !f.v.next}><KeyRound aria-hidden />Change password</button></div>
+      </form>
+    </Panel>
+  );
+}
+
 export default function Masters() {
   const s = useApi('masters');
   const [tab, setTab] = useTab(['company', 'vendors', 'workers', 'users', 'banks', 'hsn', 'terms']);
@@ -103,14 +184,7 @@ export default function Masters() {
                   </table></div>
                 </Panel>
               )}
-              {tab === 'users' && (
-                <Panel title="Users" note="Names used in the audit trail. This build has no sign-in." actions={<button className="btn primary sm" onClick={() => setModal({ kind: 'user' })}><Plus aria-hidden />Add a user</button>}>
-                  <div className="tbl-wrap free"><table className="tbl">
-                    <thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Email</th></tr></thead>
-                    <tbody>{d.users.map((u: any) => <tr key={u.id}><td>{u.name}</td><td className="ref">{u.username}</td><td>{u.role}</td><td>{u.email || <span className="muted">Not entered</span>}</td></tr>)}</tbody>
-                  </table></div>
-                </Panel>
-              )}
+              {tab === 'users' && <Users d={d} onEdit={(row: any) => setModal({ kind: 'user', row })} />}
               {tab === 'banks' && (
                 <Panel title="Bank accounts" actions={<button className="btn primary sm" onClick={() => setModal({ kind: 'bank' })}><Plus aria-hidden />Add an account</button>}>
                   <div className="tbl-wrap free"><table className="tbl">
@@ -136,9 +210,7 @@ export default function Masters() {
         { k: 'name', label: 'Name', full: true }, { k: 'kind', label: 'Kind', options: ['supplier', 'service', 'contractor'], hint: 'Contractor means a labour team' }, { k: 'gstin', label: 'GSTIN', hint: 'Leave blank if unregistered' },
         { k: 'state', label: 'State' }, { k: 'phone', label: 'Phone' }, { k: 'pan', label: 'PAN' }, { k: 'tds_pct', label: 'TDS to deduct (%)' },
       ]} />}
-      {modal?.kind === 'user' && <AddForm title="Add a user" path="masters/users" initial={{ name: '', username: '', role: 'Site engineer', email: '' }} onClose={() => setModal(null)} onDone={done} verb="Add user" fields={[
-        { k: 'name', label: 'Name' }, { k: 'username', label: 'Username' }, { k: 'role', label: 'Role', options: ['Admin', 'Accountant', 'Site engineer', 'Stores'] }, { k: 'email', label: 'Email' },
-      ]} />}
+      {modal?.kind === 'user' && <UserForm row={modal.row} onClose={() => setModal(null)} onDone={done} />}
       {modal?.kind === 'bank' && <AddForm title="Add a bank account" path="masters/bank-accounts" initial={{ bank: '', account_no: '', ifsc: '', label: '', opening_balance: '' }} onClose={() => setModal(null)} onDone={done} verb="Add account" fields={[
         { k: 'bank', label: 'Bank' }, { k: 'account_no', label: 'Account number', hint: 'Digits only' }, { k: 'ifsc', label: 'IFSC' }, { k: 'label', label: 'Used for' }, { k: 'opening_balance', label: 'Opening balance (₹)' },
       ]} />}

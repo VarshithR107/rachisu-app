@@ -3,6 +3,56 @@
 Projects, bills, approvals, payments, attendance, stores, GST and bank reconciliation,
 with the CPWD tender intelligence (15 to 50 crore band) built in.
 
+## Tech stack
+
+| Layer | What it uses | Language |
+|---|---|---|
+| Front end | React 18, React Router 6, lucide-react icons | TypeScript (`.tsx`) |
+| Build | Vite 5 (bundles `web/` into `web/dist`), `tsc --noEmit` for type checks | |
+| Styling | One hand-written stylesheet, `web/src/styles.css`, no CSS framework | CSS |
+| Fonts | Archivo Variable (headings) and IBM Plex Sans (body), bundled via Fontsource | |
+| Back end | Node.js with Express 4, ES modules, run directly with `node` (no build step) | JavaScript |
+| Database | SQLite through better-sqlite3 | SQL |
+
+### Front end
+
+- A single-page React app in `web/src`. Each screen is a file in `pages/`; shared pieces
+  (panels, tables, pills, the loading skeleton) live in `components/ui.tsx`.
+- `react-router-dom` handles routes such as `/projects/:id` and `/tenders/:id`.
+- `styles.css` is the whole design system: colour, type and spacing tokens as CSS custom
+  properties, light and dark themes (follows the system setting), and breakpoints for laptop,
+  tablet and phone widths.
+- In development, Vite serves the front end on port 5180 and forwards `/api` and `/dossiers`
+  to the API on port 4100 (see `vite.config.ts`).
+
+### Back end
+
+- `server/index.js` is an Express server that exposes the JSON API under `/api` and serves the
+  built front end from `web/dist` on port 4100.
+- `server/auth.js` handles sign-in, sessions and passwords; every other `/api` route needs a
+  signed-in user.
+- `server/tenders.js` adds the tender endpoints. Tender dossiers (HTML pages and drawing-sheet
+  images from `../cpwd_output/dossiers`) are served as static files under `/dossiers`.
+- The server is plain JavaScript; only the front end is TypeScript.
+
+### Database
+
+SQLite, opened with better-sqlite3 (synchronous, no separate database server to install).
+
+- `data/rachisu.db` is the app's own database: projects, bills, payments, attendance, stores,
+  GST and bank lines. `npm run seed` creates it. It runs in WAL mode with foreign keys on, and is
+  not committed to git.
+- The tender screens read three more SQLite files, read-only:
+  `../cpwd_output/cpwd_tenders.db`, `../cpwd_output/cpwd_documents.db` and
+  `../cpwd-tender-tracker/data/tenders.db`. These come from the CPWD scraper in the parent
+  folder and are not part of this repository.
+- Set `RACHISU_DB` to point the app at a different database file.
+
+### Requirements
+
+Node.js 18 or newer. better-sqlite3 installs a prebuilt binary for most Windows, macOS and
+Linux setups; if none matches, it compiles one, which needs Python and a C++ build toolchain.
+
 ## Run it
 
 Double-click `START.cmd`, or:
@@ -27,4 +77,14 @@ Double-click `START.cmd`, or:
   `server/seed.js` - database schema and sample data.
 - `web/src` - React front end (`pages/`, `components/ui.tsx`, `styles.css`).
 
-There is no sign-in. Keep it on this machine or a trusted network.
+## Sign-in
+
+- People sign in with their email address or a 10-digit Indian mobile number, plus a password.
+- On a fresh database the first visit asks for the owner account (name, email and/or mobile,
+  password). That person becomes the admin and adds everyone else under Masters and settings,
+  Users, where they can also reset a password or switch a person's sign-in off.
+- Passwords are hashed with scrypt (`node:crypto`). Sessions live in the `sessions` table and in
+  an httpOnly, SameSite=Lax cookie: 30 days with "keep me signed in", 12 hours otherwise.
+- Five wrong passwords for one account lock it for 15 minutes from that address.
+- Every entry in the audit trail records who was signed in. The code is in `server/auth.js`.
+- There is no password reset by email or SMS yet; an admin sets a new one.

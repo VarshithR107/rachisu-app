@@ -12,7 +12,9 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
     throw new Error('The server is not answering. Start it with START.cmd and try again.');
   }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `The server answered ${res.status}.`);
+  // the session ran out or was ended elsewhere: the app swaps back to the sign-in screen
+  if (res.status === 401 && data.signed_out) window.dispatchEvent(new Event('rachisu:signed-out'));
+  if (!res.ok) throw Object.assign(new Error(data.error || `The server answered ${res.status}.`), { field: data.field as string | undefined });
   return data as T;
 }
 
@@ -35,8 +37,12 @@ export function useApi<T = any>(path: string | null) {
   return { data, error, loading, reload: load };
 }
 
+export interface User { id: number; name: string; username: string; role: string; email: string; phone: string }
+
 export interface Scope {
   meta: any;
+  user: User;
+  signOut: () => void;
   project: number | null;
   setProject: (id: number | null) => void;
   /** appends the current project scope to an API path */

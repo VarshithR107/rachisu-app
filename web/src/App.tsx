@@ -2,9 +2,10 @@ import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import { NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard, CheckSquare, Building2, FileText, Receipt, Banknote, BookOpen, Percent, Landmark, ShoppingCart, Boxes, Users,
-  Gavel, FileSearch, Radio, BarChart3, History, Settings, Sun, Moon, Menu, Search, ChevronRight, Info,
+  Gavel, FileSearch, Radio, BarChart3, History, Settings, Sun, Moon, Menu, Search, ChevronRight, Info, LogOut,
 } from 'lucide-react';
-import { ScopeContext, useApi } from './api';
+import { api, ScopeContext, useApi, User } from './api';
+import SignIn from './pages/SignIn';
 import Dashboard from './pages/Dashboard';
 import Projects from './pages/Projects';
 import ProjectMaster from './pages/ProjectMaster';
@@ -22,7 +23,34 @@ import Audit from './pages/Audit';
 import Masters from './pages/Masters';
 import { TenderBand, TenderDetail, TenderSearch, TenderLive } from './pages/Tenders';
 
+type Auth = { user: User | null; needs_setup: boolean; office: string };
+
+/** Asks the server who is signed in, and shows the sign-in screen until someone is. */
 export default function App() {
+  const [auth, setAuth] = useState<Auth | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const check = useCallback(() => {
+    api<Auth>('auth/status').then((a) => { setAuth(a); setFailed(null); }).catch((e) => setFailed(e.message));
+  }, []);
+  useEffect(check, [check]);
+  // any API call that finds the session gone sends everyone back to sign in
+  useEffect(() => {
+    const out = () => setAuth((a) => (a?.user ? { ...a, user: null, needs_setup: false } : a));
+    window.addEventListener('rachisu:signed-out', out);
+    return () => window.removeEventListener('rachisu:signed-out', out);
+  }, []);
+  const signOut = useCallback(async () => {
+    try { await api('auth/logout', { method: 'POST' }); } catch { /* the cookie is cleared either way on next check */ }
+    check();
+  }, [check]);
+
+  if (failed && !auth) return <div className="page"><div className="err">{failed}</div></div>;
+  if (!auth) return <div className="boot"><span className="mark" /><span>Opening the site office…</span></div>;
+  if (!auth.user) return <SignIn setup={auth.needs_setup} office={auth.office} onSignedIn={(user) => setAuth({ ...auth, user, needs_setup: false })} />;
+  return <Office key={auth.user.id} user={auth.user} signOut={signOut} />;
+}
+
+function Office({ user, signOut }: { user: User; signOut: () => void }) {
   const [project, setProjectState] = useState<number | null>(() => {
     try { const v = localStorage.getItem('rachisu-project'); return v ? Number(v) : null; } catch { return null; }
   });
@@ -59,10 +87,10 @@ export default function App() {
   };
 
   const scope = useMemo(() => ({
-    meta, project, setProject, reloadMeta,
+    meta, project, setProject, reloadMeta, user, signOut,
     q: (path: string) => (project ? `${path}${path.includes('?') ? '&' : '?'}project=${project}` : path),
     toast: (msg: string, kind: 'ok' | 'bad' = 'ok') => setToast({ msg, kind }),
-  }), [meta, project, reloadMeta, setProject]);
+  }), [meta, project, reloadMeta, setProject, user, signOut]);
 
   if (error && !meta) return <div className="page"><div className="err">{error}</div></div>;
   if (!meta) return <div className="boot"><span className="mark" /><span>Opening the site office…</span></div>;
@@ -153,6 +181,11 @@ export default function App() {
             <button className="icon-btn" onClick={toggleTheme} aria-label={theme === 'dark' ? 'Use light theme' : 'Use dark theme'}>
               {theme === 'dark' ? <Sun /> : <Moon />}
             </button>
+            <div className="who">
+              <span className="avatar" aria-hidden>{initials(user.name)}</span>
+              <span className="who-name"><b>{user.name}</b><small>{user.role}</small></span>
+              <button className="icon-btn" onClick={signOut} aria-label={`Sign out ${user.name}`} title="Sign out"><LogOut /></button>
+            </div>
           </header>
           {meta.data_kind === 'demonstration' && (
             <div className="demo"><Info aria-hidden />Bills, payments, attendance and bank lines here are sample entries. The project record, NIT facts and milestones are real.</div>
@@ -178,7 +211,7 @@ export default function App() {
             <Route path="/tenders/search" element={<TenderSearch />} />
             <Route path="/tenders/live" element={<TenderLive />} />
             <Route path="/tenders/:id" element={<TenderDetail />} />
-            <Route path="*" element={<div className="page"><div className="empty"><strong>That page does not exist</strong><NavLink className="btn" to="/">Go to the dashboard</NavLink></div></div>} />
+            <Route path="*" element={<div className="page"><div className="nf"><b aria-hidden>404</b><h1>That page does not exist</h1><p>The link may be old, or the page was moved. Everything is still reachable from the menu.</p><NavLink className="btn primary" to="/">Go to the dashboard</NavLink></div></div>} />
           </Routes>
           </main>
         </div>
@@ -202,3 +235,5 @@ function crumbFor(path: string): [string, string] | null {
   const hit = CRUMBS.find(([re]) => re.test(path));
   return hit ? [hit[1], hit[2]] : null;
 }
+
+const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('') || '?';

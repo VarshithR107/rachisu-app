@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, X } from 'lucide-react';
+import { Check, Columns3, List, X } from 'lucide-react';
 import { api, useApi, useScope } from '../api';
 import { Empty, Field, Load, Modal, Page, Panel, Tabs, useTab } from '../components/ui';
 import { date, daysBetween, inr } from '../lib/format';
@@ -11,6 +11,7 @@ export default function Approvals() {
   const { q, meta, reloadMeta, toast } = useScope();
   const s = useApi(q('approvals'));
   const [tab, setTab] = useTab(KINDS.map((k) => k[0]));
+  const [view, setView] = useTab(['list', 'board'], 'view');
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [rejecting, setRejecting] = useState<any[] | null>(null);
   const [reason, setReason] = useState('');
@@ -28,13 +29,18 @@ export default function Approvals() {
   };
 
   return (
-    <Page title="Approvals" sub="Nothing here counts towards cost, stock or wages until you approve it.">
+    <Page title="Approvals" sub="Nothing here counts towards cost, stock or wages until you approve it." actions={
+      <div className="seg view-seg" role="group" aria-label="Show approvals as">
+        <button aria-pressed={view === 'list'} onClick={() => setView('list')}><List aria-hidden />List</button>
+        <button aria-pressed={view === 'board'} onClick={() => setView('board')}><Columns3 aria-hidden />Board</button>
+      </div>}>
       <Load s={s}>
         {(d) => {
           const items = d.items.filter((i: any) => tab === 'all' || i.kind === tab);
           const chosen = items.filter((i: any) => picked.has(key(i)));
           const all = items.length > 0 && chosen.length === items.length;
           const toggle = (i: any) => setPicked((p) => { const n = new Set(p); n.has(key(i)) ? n.delete(key(i)) : n.add(key(i)); return n; });
+          if (view === 'board') return <Board items={d.items} today={meta.today} busy={busy} onApprove={(i) => decide([i], 'approved')} onReject={(i) => setRejecting([i])} />;
           return (
             <>
               <Tabs value={tab} onChange={(t) => { setTab(t); setPicked(new Set()); }} tabs={KINDS.map(([k, label]) => ({ key: k, label, n: d.counts[k] }))} />
@@ -86,5 +92,46 @@ export default function Approvals() {
         </Modal>
       )}
     </Page>
+  );
+}
+
+/** Everything waiting, one column per kind, oldest first: the queue read left to right like a pipeline. */
+function Board({ items, today, busy, onApprove, onReject }: { items: any[]; today: string; busy: boolean; onApprove: (i: any) => void; onReject: (i: any) => void }) {
+  const cols = KINDS.filter(([k]) => k !== 'all').map(([k, label]) => {
+    const list = items.filter((i) => i.kind === k).sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+    return { k, label, list, total: list.reduce((a, i) => a + (i.amount || 0), 0) };
+  });
+  return (
+    <div className="board">
+      {cols.map((c) => (
+        <section key={c.k} className={`board-col k-${c.k}`} aria-label={`${c.label}, ${c.list.length} waiting`}>
+          <header>
+            <h2>{c.label}</h2><span className="n">{c.list.length}</span>
+            {c.total > 0 && <span className="sum">{inr(c.total)}</span>}
+          </header>
+          <div className="board-cards">
+            {c.list.length ? c.list.map((i) => {
+              const age = i.date ? daysBetween(i.date, today) : null;
+              return (
+                <article key={`${i.kind}:${i.id}`} className="bcard">
+                  <div className="bcard-top"><span className="ref">{i.ref}</span>{i.project && <span className="proj">{i.project}</span>}</div>
+                  <h3>{i.title}</h3>
+                  {i.sub && <p>{i.sub}</p>}
+                  <dl>
+                    {i.amount != null && <div><dt>Amount</dt><dd className="amt">{inr(i.amount)}</dd></div>}
+                    {age != null && <div><dt>Waiting</dt><dd className={age > 7 ? 'late' : ''}>{age === 0 ? 'Today' : `${age} day${age === 1 ? '' : 's'}`}</dd></div>}
+                    {i.by && <div><dt>By</dt><dd title={i.by}>{i.by}</dd></div>}
+                  </dl>
+                  <div className="bcard-act">
+                    <button className="btn quiet sm" disabled={busy} onClick={() => onReject(i)}>Reject</button>
+                    <button className="btn primary sm" disabled={busy} onClick={() => onApprove(i)}><Check aria-hidden />Approve</button>
+                  </div>
+                </article>
+              );
+            }) : <p className="board-none">Nothing waiting</p>}
+          </div>
+        </section>
+      ))}
+    </div>
   );
 }

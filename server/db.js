@@ -2,6 +2,7 @@
 // read-only handles onto the existing CPWD tender-intelligence databases so
 // that pipeline stays the single owner of its own data.
 import Database from 'better-sqlite3';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,6 +17,10 @@ export const DB_PATH = process.env.RACHISU_DB || path.join(DATA_DIR, 'rachisu.db
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
 export const db = new Database(DB_PATH);
+
+// Who is making the current request; set by the sign-in middleware, read by audit() and inserts.
+export const requestContext = new AsyncLocalStorage();
+export const actor = () => requestContext.getStore()?.username || 'owner';
 db.pragma('journal_mode = WAL');
 db.pragma('foreign_keys = ON');
 
@@ -53,7 +58,14 @@ CREATE TABLE IF NOT EXISTS bank_accounts(
 
 CREATE TABLE IF NOT EXISTS users(
   id INTEGER PRIMARY KEY, name TEXT, username TEXT UNIQUE, role TEXT, email TEXT,
-  active INTEGER DEFAULT 1);
+  active INTEGER DEFAULT 1, phone TEXT, password_hash TEXT, last_login_at TEXT);
+
+-- one row per signed-in browser; only a hash of the cookie token is kept
+CREATE TABLE IF NOT EXISTS sessions(
+  id INTEGER PRIMARY KEY, token_hash TEXT UNIQUE NOT NULL,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TEXT DEFAULT (datetime('now','localtime')), expires_at TEXT NOT NULL,
+  user_agent TEXT, ip TEXT);
 
 CREATE TABLE IF NOT EXISTS projects(
   id INTEGER PRIMARY KEY, code TEXT UNIQUE, name TEXT, client TEXT,
@@ -191,13 +203,20 @@ CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
 
 export function migrate() {
   db.exec(SCHEMA);
+  // databases made before sign-in existed: add the new user columns in place
+  const cols = new Set(db.prepare('PRAGMA table_info(users)').all().map((c) => c.name));
+  for (const [c, t] of [['phone', 'TEXT'], ['password_hash', 'TEXT'], ['last_login_at', 'TEXT']]) {
+    if (!cols.has(c)) db.exec(`ALTER TABLE users ADD COLUMN ${c} ${t}`);
+  }
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email) WHERE email IS NOT NULL AND email <> '';
+    CREATE UNIQUE INDEX IF NOT EXISTS users_phone ON users(phone) WHERE phone IS NOT NULL AND phone <> '';`);
 }
 
 export const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
-export function audit(action, entity, ref, detail = '', actor = 'owner') {
+export function audit(action, entity, ref, detail = '', who = actor()) {
   db.prepare('INSERT INTO audit_log(actor, action, entity, entity_ref, detail) VALUES (?,?,?,?,?)')
-    .run(actor, action, entity, String(ref ?? ''), detail);
+    .run(who, action, entity, String(ref ?? ''), detail);
 }
 
 // Next id in a "PREFIX-YYYY-NNNN" series, read from the table itself so two

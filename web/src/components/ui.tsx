@@ -2,6 +2,7 @@ import { ReactNode, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { X } from 'lucide-react';
 import { short, pct, monthShort } from '../lib/format';
+import { EmptyArt } from './Drawings';
 
 export function Page({ title, sub, actions, children }: { title: ReactNode; sub?: ReactNode; actions?: ReactNode; children: ReactNode }) {
   return (
@@ -80,6 +81,7 @@ export function Pill({ s, label }: { s: string; label?: string }) {
 export function Empty({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <div className="empty">
+      <EmptyArt />
       <strong>{title}</strong>
       {children}
     </div>
