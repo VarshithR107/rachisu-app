@@ -1,0 +1,8 @@
+{
+  "//": "Only here so the shadcn CLI, run from this folder, resolves '@/…' to web/src. The app is type-checked with web/tsconfig.json.",
+  "files": [],
+  "compilerOptions": {
+    "baseUrl": ".",
+    "paths": { "@/*": ["./web/src/*"] }
+  }
+}

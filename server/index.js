@@ -52,6 +52,7 @@ app.get('/api/meta', (req, res) => {
     bank_accounts: db.prepare('SELECT id, bank, account_no, label FROM bank_accounts ORDER BY id').all(),
     hsn: db.prepare('SELECT * FROM hsn_codes ORDER BY description').all(),
     pending: pendingCounts(pid(req)),
+    access_requests: req.user.role === 'Admin' ? db.prepare("SELECT COUNT(*) c FROM users WHERE status = 'pending'").get().c : 0,
     notes: db.prepare('SELECT n.*, p.code FROM site_notes n LEFT JOIN projects p ON p.id = n.project_id WHERE acknowledged_at IS NULL ORDER BY n.id DESC').all(),
     data_kind: db.prepare("SELECT value FROM settings WHERE key = 'data_kind'").get()?.value || 'live',
     tenders_available: Boolean(docsDb),
@@ -946,7 +947,9 @@ app.get('/api/masters', (req, res) => {
     company: db.prepare('SELECT * FROM company WHERE id = 1').get() || {},
     gstins: db.prepare('SELECT * FROM gstins ORDER BY is_default DESC, state').all(),
     bank_accounts: db.prepare('SELECT * FROM bank_accounts ORDER BY id').all(),
-    users: db.prepare("SELECT id, name, username, role, email, phone, active, last_login_at, (password_hash IS NOT NULL AND password_hash <> '') can_sign_in FROM users ORDER BY active DESC, id").all(),
+    users: db.prepare("SELECT id, name, username, role, email, phone, active, last_login_at, (password_hash IS NOT NULL AND password_hash <> '') can_sign_in FROM users WHERE COALESCE(status, 'active') = 'active' ORDER BY active DESC, id").all(),
+    requests: req.user.role === 'Admin'
+      ? db.prepare("SELECT id, name, email, phone, requested_at, request_note FROM users WHERE status = 'pending' ORDER BY requested_at").all() : [],
     hsn: db.prepare('SELECT * FROM hsn_codes ORDER BY description').all(),
     vendors: db.prepare(`SELECT v.*, (SELECT COUNT(*) FROM expenses e WHERE e.vendor_id = v.id) bills FROM vendors v ORDER BY v.name`).all(),
     po_terms: db.prepare("SELECT value FROM settings WHERE key='po_terms'").get()?.value || '',
@@ -1049,6 +1052,25 @@ app.post('/api/masters/users', requireAdmin, (req, res) => {
     db.prepare('INSERT INTO users(name, username, role, email, phone, password_hash) VALUES (?,?,?,?,?,?)').run(name, username, role, c.email, c.phone, hashPassword(pw));
     audit('added', 'user', username, role);
   }
+  res.json({ ok: true });
+});
+
+// A request to join: the admin approves it with a role, or turns it down. Turning one down
+// deletes the row, so the person can ask again with the right details.
+app.post('/api/masters/users/:id/approve', requireAdmin, (req, res) => {
+  const u = db.prepare("SELECT * FROM users WHERE id = ? AND status = 'pending'").get(req.params.id);
+  if (!u) return bad(res, 'That request was already handled.', 404);
+  const role = ROLES.includes(req.body?.role) ? req.body.role : null;
+  if (!role) return bad(res, 'Pick the role this person gets.');
+  db.prepare("UPDATE users SET status = 'active', active = 1, role = ?, reviewed_by = ? WHERE id = ?").run(role, actor(), u.id);
+  audit('approved', 'user', u.username, `joined as ${role}`);
+  res.json({ ok: true });
+});
+app.post('/api/masters/users/:id/reject', requireAdmin, (req, res) => {
+  const u = db.prepare("SELECT * FROM users WHERE id = ? AND status = 'pending'").get(req.params.id);
+  if (!u) return bad(res, 'That request was already handled.', 404);
+  db.prepare('DELETE FROM users WHERE id = ?').run(u.id);
+  audit('turned down', 'user', u.username, String(req.body?.reason || '').trim().slice(0, 200) || 'request to join');
   res.json({ ok: true });
 });
 

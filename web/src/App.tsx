@@ -156,7 +156,7 @@ function Office({ user, signOut }: { user: User; signOut: () => void }) {
               <p>Records</p>
               <L to="/reports" icon={BarChart3}>Reports</L>
               <L to="/audit" icon={History}>Audit trail</L>
-              <L to="/settings" icon={Settings}>Masters and settings</L>
+              <L to={meta.access_requests ? "/settings?tab=users" : "/settings"} icon={Settings} count={meta.access_requests}>Masters and settings</L>
             </div>
           </nav>
         </aside>

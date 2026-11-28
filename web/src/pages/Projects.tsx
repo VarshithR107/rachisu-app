@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { SiteDraft } from '../components/Drawings';
 import { Link, useNavigate } from 'react-router-dom';
 import { Plus } from 'lucide-react';
 import { api, useApi, useScope } from '../api';
@@ -39,6 +40,7 @@ export default function Projects() {
                   <div className="job-print">
                     <h2 className="code">{p.code}</h2>
                     <Pill s={p.status} />
+                    <SiteDraft className="mini" progress={p.status === 'completed' ? 1 : Math.min(100, pct(p.certified, whole)) / 100} floors={4} bx={3} by={2} scale={5} step={20} />
                   </div>
                   <div className="panel-body">
                     <h3>{p.name}</h3>

@@ -205,7 +205,9 @@ export function migrate() {
   db.exec(SCHEMA);
   // databases made before sign-in existed: add the new user columns in place
   const cols = new Set(db.prepare('PRAGMA table_info(users)').all().map((c) => c.name));
-  for (const [c, t] of [['phone', 'TEXT'], ['password_hash', 'TEXT'], ['last_login_at', 'TEXT']]) {
+  // status: 'active' for invited users; 'pending' for someone who asked for access and waits for an admin
+  for (const [c, t] of [['phone', 'TEXT'], ['password_hash', 'TEXT'], ['last_login_at', 'TEXT'],
+    ['status', "TEXT DEFAULT 'active'"], ['requested_at', 'TEXT'], ['request_note', 'TEXT'], ['reviewed_by', 'TEXT']]) {
     if (!cols.has(c)) db.exec(`ALTER TABLE users ADD COLUMN ${c} ${t}`);
   }
   db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email) WHERE email IS NOT NULL AND email <> '';

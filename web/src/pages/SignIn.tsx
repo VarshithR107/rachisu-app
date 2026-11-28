@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
-import { Eye, EyeOff, Mail, Smartphone, AtSign, LogIn, ShieldCheck } from 'lucide-react';
+import { Eye, EyeOff, Mail, Smartphone, AtSign, LogIn, ShieldCheck, UserPlus, Clock, ArrowLeft } from 'lucide-react';
 import { api, User } from '../api';
 import { BuildingDraft } from '../components/Drawings';
 
@@ -35,11 +35,19 @@ function Password({ id, value, onChange, autoComplete, invalid, describedBy }: {
 }
 
 export default function SignIn({ setup, office, onSignedIn }: { setup: boolean; office: string; onSignedIn: (u: User) => void }) {
-  const [v, setV] = useState({ identifier: '', password: '', remember: true, name: '', email: '', phone: '' });
+  const [v, setV] = useState({ identifier: '', password: '', remember: true, name: '', email: '', phone: '', note: '', website: '' });
   const [error, setError] = useState<{ msg: string; field?: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  // 'request' asks an admin for an account; 'sent' confirms it went
+  const [mode, setMode] = useState<'signin' | 'request' | 'sent'>('signin');
+  const opened = useRef(Date.now());
   const first = useRef<HTMLInputElement>(null);
-  useEffect(() => { first.current?.focus(); }, [setup]);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (mode === 'sent') heading.current?.focus(); else first.current?.focus();
+    if (mode === 'request') opened.current = Date.now();
+    setError(null);
+  }, [setup, mode]);
 
   const set = (k: keyof typeof v) => (x: any) => setV((s) => ({ ...s, [k]: x?.target ? (x.target.type === 'checkbox' ? x.target.checked : x.target.value) : x }));
   const kind = kindOf(v.identifier);
@@ -49,6 +57,12 @@ export default function SignIn({ setup, office, onSignedIn }: { setup: boolean; 
     e.preventDefault();
     setBusy(true); setError(null);
     try {
+      if (mode === 'request') {
+        await api('auth/register', { body: { name: v.name, email: v.email, phone: v.phone, note: v.note, password: v.password, website: v.website, elapsed: Date.now() - opened.current } });
+        setV((s) => ({ ...s, password: '' }));
+        setBusy(false); setMode('sent');
+        return;
+      }
       const r = setup
         ? await api<{ user: User }>('auth/setup', { body: { name: v.name, email: v.email, phone: v.phone, password: v.password } })
         : await api<{ user: User }>('auth/login', { body: { identifier: v.identifier, password: v.password, remember: v.remember } });
@@ -72,11 +86,11 @@ export default function SignIn({ setup, office, onSignedIn }: { setup: boolean; 
         <div className="auth-draw"><BuildingDraft /></div>
         <div className="auth-pitch">
           <h1>Bills, approvals, payments and labour for every site, in one place.</h1>
-          <p>Sign in with the email or mobile number your admin registered for you.</p>
+          <p>Sign in with the email or mobile number your admin registered for you, or ask for access.</p>
         </div>
         <dl className="auth-titleblock">
           <div><dt>Office</dt><dd>{office || 'Rachisu Constructions'}</dd></div>
-          <div><dt>Access</dt><dd>Invited users only</dd></div>
+          <div><dt>Access</dt><dd>Approved by an admin</dd></div>
         </dl>
       </aside>
 
@@ -104,6 +118,45 @@ export default function SignIn({ setup, office, onSignedIn }: { setup: boolean; 
                 <p className="auth-hint" id="s-pass-hint">At least 8 characters, with letters and numbers.</p>
               </div>
             </>
+          ) : mode === 'sent' ? (
+            <>
+              <span className="auth-step"><Clock aria-hidden />Waiting for approval</span>
+              <h2 ref={heading} tabIndex={-1}>Request sent</h2>
+              <p className="auth-lede">An admin will check that you work with {office || 'the office'} and choose your role. Once they approve it,
+                sign in here with <b>{v.email || spaced(v.phone) || v.phone}</b> and the password you just chose.</p>
+              <p className="auth-foot">You cannot sign in until then. If it is urgent, ask the office to look under Masters and settings, Users.</p>
+            </>
+          ) : mode === 'request' ? (
+            <>
+              <span className="auth-step"><UserPlus aria-hidden />New to the office</span>
+              <h2>Ask for access</h2>
+              <p className="auth-lede">An admin checks every request before the account can sign in.</p>
+              <div className="auth-fields">
+                <label htmlFor="r-name">Your full name</label>
+                <input ref={first} id="r-name" value={v.name} onChange={set('name')} autoComplete="name" aria-invalid={bad('name') || undefined} />
+                <label htmlFor="r-email">Email</label>
+                <div className="auth-input lead"><Mail aria-hidden className="lead-icon" />
+                  <input id="r-email" type="email" inputMode="email" value={v.email} onChange={set('email')} autoComplete="email" spellCheck={false} autoCapitalize="none" aria-invalid={bad('email') || undefined} />
+                </div>
+                <label htmlFor="r-phone">Mobile number</label>
+                <div className="auth-input lead"><Smartphone aria-hidden className="lead-icon" />
+                  <input id="r-phone" type="tel" inputMode="tel" value={v.phone} onChange={set('phone')} autoComplete="tel-national" placeholder="98450 12345" aria-invalid={bad('phone') || undefined} aria-describedby="r-phone-hint" />
+                </div>
+                <p className="auth-hint" id="r-phone-hint">Give at least one of the two. You will sign in with it.</p>
+                <label htmlFor="r-note">Your site or team, and who can vouch for you</label>
+                <textarea id="r-note" rows={3} value={v.note} onChange={set('note')} maxLength={300} aria-invalid={bad('note') || undefined} aria-describedby="r-note-hint"
+                  placeholder="Site engineer at CUPK-001, reporting to Ravi" />
+                <p className="auth-hint" id="r-note-hint">The admin uses this to check that you really work here.</p>
+                <label htmlFor="r-pass">Choose a password</label>
+                <Password id="r-pass" value={v.password} onChange={set('password')} autoComplete="new-password" invalid={bad('password')} describedBy="r-pass-hint" />
+                <p className="auth-hint" id="r-pass-hint">At least 8 characters, with letters and numbers.</p>
+                {/* people leave this empty; form-filling scripts fill it */}
+                <div className="auth-trap" aria-hidden>
+                  <label htmlFor="r-site">Website</label>
+                  <input id="r-site" tabIndex={-1} autoComplete="off" value={v.website} onChange={set('website')} />
+                </div>
+              </div>
+            </>
           ) : (
             <>
               <h2>Sign in</h2>
@@ -128,10 +181,26 @@ export default function SignIn({ setup, office, onSignedIn }: { setup: boolean; 
 
           <div className="auth-error" role="alert" aria-live="assertive">{error?.msg}</div>
 
-          <button className="btn primary auth-go" disabled={busy}>
-            <LogIn aria-hidden />{busy ? (setup ? 'Creating the account…' : 'Signing in…') : setup ? 'Create account and sign in' : 'Sign in'}
-          </button>
-          {!setup && <p className="auth-foot">Forgot your password? Ask an admin to set a new one under Masters and settings, Users.</p>}
+          {mode === 'sent' && !setup ? (
+            <button type="button" className="btn primary auth-go" onClick={() => setMode('signin')}><LogIn aria-hidden />Go to sign in</button>
+          ) : mode === 'request' && !setup ? (
+            <>
+              <button className="btn primary auth-go" disabled={busy}><UserPlus aria-hidden />{busy ? 'Sending…' : 'Send request'}</button>
+              <button type="button" className="btn quiet auth-back" onClick={() => setMode('signin')}><ArrowLeft aria-hidden />I already have an account</button>
+            </>
+          ) : (
+            <button className="btn primary auth-go" disabled={busy}>
+              <LogIn aria-hidden />{busy ? (setup ? 'Creating the account…' : 'Signing in…') : setup ? 'Create account and sign in' : 'Sign in'}
+            </button>
+          )}
+          {!setup && mode === 'signin' && (
+            <>
+              <p className="auth-foot">Forgot your password? Ask an admin to set a new one under Masters and settings, Users.</p>
+              <div className="auth-new"><span>New to the office?</span>
+                <button type="button" className="btn auth-switch" onClick={() => { setV((s) => ({ ...s, password: '' })); setMode('request'); }}><UserPlus aria-hidden />Ask for access</button>
+              </div>
+            </>
+          )}
         </form>
       </main>
     </div>

@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import { SiteDraft } from '../components/Drawings';
 import { api, useApi, useScope } from '../api';
 import { Columns, DimensionBar, Load, Panel, Strip } from '../components/ui';
 import { date, dayMonth, daysBetween, inr, month, pct, short } from '../lib/format';
@@ -140,6 +141,9 @@ function TitleBlock({ d, meta }: { d: any; meta: any }) {
           <Link className="btn" to="/expenses?new=1">Enter a bill</Link>
           <Link className="btn primary" to="/payments?new=1">Make a payment</Link>
         </div>
+      </div>
+      <div className="hero-draw" aria-hidden>
+        <SiteDraft progress={Math.min(100, certPct) / 100} level={`${Math.round(certPct)}% certified`} floors={4} scale={7} step={14} />
       </div>
       <div>
         <div className="figs">

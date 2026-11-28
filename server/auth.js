@@ -170,7 +170,12 @@ router.post('/login', (req, res) => {
   if (wait) return res.status(429).json({ error: `Too many wrong tries. Wait ${Math.ceil(wait / 60000)} minutes and try again.` });
 
   const user = db.prepare(`SELECT * FROM users WHERE ${id.kind} = ?`).get(id.value);
-  const ok = checkPassword(b.password, user?.password_hash || DUMMY_HASH) && user && user.active;
+  const match = checkPassword(b.password, user?.password_hash || DUMMY_HASH) && user;
+  // only someone who knows the password learns that their request is still waiting
+  if (match && user.status === 'pending') {
+    return res.status(403).json({ error: 'Your request to join is waiting for an admin to approve it. Ask them to look under Masters and settings, Users.' });
+  }
+  const ok = match && user.active;
   if (!ok) {
     noteFail(key);
     return res.status(401).json({ error: `That ${id.kind === 'email' ? 'email' : 'mobile number'} and password do not match an account.` });
@@ -213,6 +218,51 @@ router.post('/setup', (req, res) => {
   startSession(req, res, user, true);
   requestContext.run({ username: user.username }, () => audit('set up', 'user', user.username, 'Owner account created'));
   res.json({ user: publicUser(user) });
+});
+
+// ---------------------------------------------------------------- asking to join
+// Anyone can ask for an account, but it starts switched off. It signs in only after an admin
+// checks that the person really works here and approves it with a role. Bots are slowed by a
+// hidden field, a minimum fill time, a per-address limit and a cap on waiting requests.
+const REQUESTS_PER_HOUR = 3;
+const MAX_WAITING = 25;
+const asked = new Map(); // ip -> [timestamps]
+const THROWAWAY = new Set(['mailinator.com', 'guerrillamail.com', 'tempmail.com', '10minutemail.com', 'yopmail.com', 'trashmail.com', 'sharklasers.com', 'getnada.com', 'dispostable.com', 'temp-mail.org']);
+
+router.post('/register', (req, res) => {
+  const b = req.body || {};
+  if (needsSetup()) return res.status(409).json({ error: 'This office has no owner account yet. Set that up first.' });
+  const now = Date.now();
+  const recent = (asked.get(req.ip) || []).filter((t) => now - t < 60 * 60 * 1000);
+  if (recent.length >= REQUESTS_PER_HOUR) return res.status(429).json({ error: 'Too many requests from this network. Try again in an hour, or ask an admin to add you.' });
+
+  const name = String(b.name || '').trim().replace(/\s+/g, ' ');
+  if (name.length < 3 || !/^[\p{L}][\p{L} .'-]*$/u.test(name)) return res.status(400).json({ error: 'Enter your full name, in letters.', field: 'name' });
+  const c = cleanContact(b);
+  if (c.error) {
+    const taken = /already/.test(c.error);
+    return res.status(400).json({ error: taken ? 'That email or mobile number already has an account or a request. Sign in, or ask an admin.' : c.error, field: /mobile/.test(c.error) ? 'phone' : 'email' });
+  }
+  if (c.email && THROWAWAY.has(c.email.split('@')[1])) return res.status(400).json({ error: 'Use your work or personal email, not a throwaway address.', field: 'email' });
+  const note = String(b.note || '').trim();
+  if (note.length < 10) return res.status(400).json({ error: 'Say which site or team you work with, and who can vouch for you, so the admin can check.', field: 'note' });
+  const problem = passwordProblem(b.password);
+  if (problem) return res.status(400).json({ error: problem, field: 'password' });
+  if (db.prepare("SELECT COUNT(*) c FROM users WHERE status = 'pending'").get().c >= MAX_WAITING) {
+    return res.status(503).json({ error: 'There are already many requests waiting. Ask an admin to add you directly.' });
+  }
+  // Checked last, so a person who sends too early still sees what to fix. The hidden "website" box
+  // is empty for people, and nobody types a whole valid form in under 2.5 seconds: that is a script.
+  // It is told the request went, so it learns nothing, and nothing is stored.
+  if (String(b.website || '').trim() || !(Number(b.elapsed) >= 2500)) return res.json({ ok: true });
+
+  const username = makeUsername(name, c.email);
+  db.prepare(`INSERT INTO users(name, username, role, email, phone, password_hash, active, status, requested_at, request_note)
+    VALUES (?,?,?,?,?,?,0,'pending',datetime('now','localtime'),?)`)
+    .run(name, username, 'Site engineer', c.email, c.phone, hashPassword(b.password), note.slice(0, 300));
+  recent.push(now); asked.set(req.ip, recent);
+  requestContext.run({ username }, () => audit('asked to join', 'user', username, c.email || c.phone));
+  res.json({ ok: true });
 });
 
 /** Everything under /api past this point needs a signed-in user; the user is remembered for the audit trail. */

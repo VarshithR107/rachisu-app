@@ -1,0 +1,67 @@
+/*
+  Tailwind v4, utilities only. Preflight (Tailwind's reset) is left out on purpose: the hand-written
+  styles.css already sets the base, and the reset would restyle every existing screen.
+  Tailwind sits in cascade layers, so the unlayered rules in styles.css always win over it.
+  Colours, fonts and radii map to the app's own tokens, so bg-surface, text-ink, border-rule,
+  rounded-r and so on match the rest of the app in light and dark.
+*/
+@layer theme, base, components, utilities;
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/utilities.css' layer(utilities);
+@import 'tw-animate-css';
+
+@source '../src';
+
+/* dark: follows the app's own rule, the theme switch first, then the system setting.
+   Colours rarely need it: the tokens above already change in dark mode. */
+@custom-variant dark {
+  &:where([data-theme='dark'], [data-theme='dark'] *) { @slot; }
+  @media (prefers-color-scheme: dark) {
+    &:where(:root:not([data-theme='light']), :root:not([data-theme='light']) *) { @slot; }
+  }
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-rule: var(--rule);
+  --color-blue: var(--blue);
+  --color-amber: var(--amber);
+  --color-amber-soft: var(--amber-soft);
+  --color-moss: var(--moss);
+  --color-brick: var(--brick);
+  --color-brick-soft: var(--brick-soft);
+  --color-print: var(--print);
+  --color-print-deep: var(--print-deep);
+
+  /* the names shadcn, Magic UI and Aceternity components use */
+  --color-background: var(--bg);
+  --color-foreground: var(--ink);
+  --color-card: var(--surface);
+  --color-card-foreground: var(--ink);
+  --color-popover: var(--surface);
+  --color-popover-foreground: var(--ink);
+  --color-primary: var(--blue);
+  --color-primary-foreground: var(--on-blue);
+  --color-secondary: var(--surface-2);
+  --color-secondary-foreground: var(--ink);
+  --color-muted: var(--surface-2);
+  --color-muted-foreground: var(--ink-3);
+  --color-accent: var(--amber-soft);
+  --color-accent-foreground: var(--ink);
+  --color-destructive: var(--brick);
+  --color-border: var(--rule);
+  --color-input: var(--rule);
+  --color-ring: var(--blue);
+
+  --font-sans: var(--body);
+  --font-heading: var(--head);
+  --radius-sm: var(--r-sm);
+  --radius-md: var(--r);
+  --radius-lg: var(--r-lg);
+  --radius-r: var(--r);
+}

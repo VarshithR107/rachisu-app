@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { KeyRound, Mail, Plus, Smartphone } from 'lucide-react';
+import { KeyRound, Mail, Plus, Smartphone, UserCheck, UserX } from 'lucide-react';
 import { api, useApi, useScope } from '../api';
 import { Field, Load, Modal, Page, Panel, Pill, Tabs, useForm, useTab } from '../components/ui';
 import { acct, date, inr } from '../lib/format';
@@ -79,12 +79,55 @@ function PoTerms({ value, reload }: { value: string; reload: () => void }) {
 const ROLES = ['Admin', 'Accountant', 'Site engineer', 'Stores'];
 const phoneOut = (p: string) => (p ? `+91 ${p.slice(0, 5)} ${p.slice(5)}` : '');
 
+/** People who asked to join from the sign-in page. An admin checks they are real before letting them in. */
+function Requests({ rows, reload }: { rows: any[]; reload: () => void }) {
+  const { toast, reloadMeta } = useScope();
+  const [role, setRole] = useState<Record<number, string>>({});
+  const [busy, setBusy] = useState<number | null>(null);
+  const act = async (r: any, verb: 'approve' | 'reject') => {
+    if (verb === 'reject' && !window.confirm(`Turn down ${r.name}'s request? They can ask again later.`)) return;
+    setBusy(r.id);
+    try {
+      await api(`masters/users/${r.id}/${verb}`, { body: { role: role[r.id] || 'Site engineer' } });
+      toast(verb === 'approve' ? `${r.name} can now sign in as ${role[r.id] || 'Site engineer'}` : `${r.name}'s request turned down`);
+      reload(); reloadMeta();
+    } catch (e: any) { toast(e.message, 'bad'); }
+    setBusy(null);
+  };
+  return (
+    <Panel title="Asking to join" note="Check each person works with you before approving. Call them or ask the person they named.">
+      <ul className="requests">{rows.map((r) => (
+        <li key={r.id}>
+          <div className="req-who">
+            <strong>{r.name}</strong>
+            <div className="signs-in">
+              {r.email && <span><Mail aria-hidden />{r.email}</span>}
+              {r.phone && <span><Smartphone aria-hidden />{phoneOut(r.phone)}</span>}
+            </div>
+            <p className="req-said">{r.request_note}</p>
+            <span className="muted req-when">Asked {date(String(r.requested_at || '').slice(0, 10))}</span>
+          </div>
+          <div className="req-decide">
+            <label className="sr-only" htmlFor={`role-${r.id}`}>Role for {r.name}</label>
+            <select id={`role-${r.id}`} value={role[r.id] || 'Site engineer'} onChange={(e) => setRole((s) => ({ ...s, [r.id]: e.target.value }))}>
+              {ROLES.map((x) => <option key={x}>{x}</option>)}
+            </select>
+            <button className="btn primary sm" disabled={busy === r.id} onClick={() => act(r, 'approve')}><UserCheck aria-hidden />Approve</button>
+            <button className="btn quiet sm" disabled={busy === r.id} onClick={() => act(r, 'reject')}><UserX aria-hidden />Turn down</button>
+          </div>
+        </li>
+      ))}</ul>
+    </Panel>
+  );
+}
+
 /** Who can sign in, with what, and when they last did. Only admins can change it. */
-function Users({ d, onEdit }: { d: any; onEdit: (row: any) => void }) {
+function Users({ d, onEdit, reload }: { d: any; onEdit: (row: any) => void; reload: () => void }) {
   const { user } = useScope();
   const admin = user.role === 'Admin';
   return (
     <>
+      {admin && d.requests?.length > 0 && <Requests rows={d.requests} reload={reload} />}
       <Panel title="Users" note={admin ? 'People sign in with the email or mobile number entered here' : 'Only an admin can add users or reset passwords'}
         actions={admin && <button className="btn primary sm" onClick={() => onEdit({ name: '', email: '', phone: '', role: 'Site engineer', password: '' })}><Plus aria-hidden />Add a user</button>}>
         <div className="tbl-wrap free"><table className="tbl">
@@ -165,7 +208,7 @@ export default function Masters() {
   return (
     <Page title="Masters and settings" sub="The lists everything else picks from. Change them here once.">
       <Tabs value={tab} onChange={setTab} tabs={[
-        { key: 'company', label: 'Company and GST' }, { key: 'vendors', label: 'Vendors', n: s.data?.vendors.length }, { key: 'workers', label: 'Workers' }, { key: 'users', label: 'Users', n: s.data?.users.length },
+        { key: 'company', label: 'Company and GST' }, { key: 'vendors', label: 'Vendors', n: s.data?.vendors.length }, { key: 'workers', label: 'Workers' }, { key: 'users', label: s.data?.requests?.length ? `Users, ${s.data.requests.length} asking` : 'Users', n: s.data?.users.length },
         { key: 'banks', label: 'Bank accounts', n: s.data?.bank_accounts.length }, { key: 'hsn', label: 'HSN codes', n: s.data?.hsn.length }, { key: 'terms', label: 'Order terms' },
       ]} />
       {tab === 'workers' ? <Workers /> : (
@@ -184,7 +227,7 @@ export default function Masters() {
                   </table></div>
                 </Panel>
               )}
-              {tab === 'users' && <Users d={d} onEdit={(row: any) => setModal({ kind: 'user', row })} />}
+              {tab === 'users' && <Users d={d} reload={s.reload} onEdit={(row: any) => setModal({ kind: 'user', row })} />}
               {tab === 'banks' && (
                 <Panel title="Bank accounts" actions={<button className="btn primary sm" onClick={() => setModal({ kind: 'bank' })}><Plus aria-hidden />Add an account</button>}>
                   <div className="tbl-wrap free"><table className="tbl">

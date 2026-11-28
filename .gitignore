@@ -1,3 +1,5 @@
 node_modules
 web/dist
 data/*.db*
+.claude/.state/
+.claude/settings.local.json

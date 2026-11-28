@@ -626,6 +626,15 @@ button, .btn, a, .chip, .tabs button, .seg button { touch-action: manipulation; 
 .auth-error:empty { display: none; }
 .btn.auth-go { width: 100%; justify-content: center; min-height: 48px; margin-top: 22px; font-size: 16px; }
 .auth-foot { margin-top: 18px; font-size: 13px; color: var(--ink-3); line-height: 1.45; }
+.auth-fields textarea { width: 100%; font-size: 15px; resize: vertical; min-height: 72px; }
+.auth-fields textarea[aria-invalid='true'] { border-color: var(--brick); }
+.auth-lede b { color: var(--ink); font-weight: 600; overflow-wrap: anywhere; }
+.auth-card h2:focus { outline: none; }
+/* the trap field: off-screen rather than display:none, so simple scripts still see and fill it */
+.auth-trap { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
+.auth-new { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 12px; margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--rule); font-size: 14px; color: var(--ink-2); }
+.auth-new .auth-switch { margin-left: auto; min-height: 42px; }
+.btn.auth-back { width: 100%; justify-content: center; min-height: 42px; margin-top: 10px; }
 
 @media (max-width: 860px) {
   .auth { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
@@ -650,6 +659,24 @@ button, .btn, a, .chip, .tabs button, .seg button { touch-action: manipulation; 
 .signs-in span { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
 .signs-in svg { width: 14px; height: 14px; color: var(--ink-3); flex: none; }
 .tbl tr.off td { color: var(--ink-3); }
+
+/* requests to join, waiting for an admin */
+.requests { list-style: none; margin: 0; padding: 0; }
+.requests li { display: flex; gap: 16px 24px; align-items: flex-start; justify-content: space-between; padding: 16px 18px; border-left: 3px solid var(--amber); }
+.requests li + li { border-top: 1px solid var(--rule); }
+.req-who { display: grid; gap: 6px; min-width: 0; }
+.req-who strong { font: 640 16px/1.2 var(--head); font-stretch: 90%; color: var(--ink); }
+.req-said { margin: 2px 0 0; max-width: 60ch; color: var(--ink-2); overflow-wrap: anywhere; }
+.req-when { font-size: 13px; }
+.req-decide { display: flex; gap: 8px; align-items: center; flex: none; }
+.req-decide select { min-height: 36px; }
+@media (max-width: 860px) {
+  .requests li { flex-direction: column; }
+  .req-decide { flex-wrap: wrap; width: 100%; }
+  .req-decide select { flex: 1 1 100%; min-height: 42px; }
+  .req-decide .btn { flex: 1; justify-content: center; min-height: 42px; }
+}
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .field.check-row input[type='checkbox'] { width: 16px; }
 .field.check-row > span:first-child { display: flex; align-items: center; gap: 9px; color: var(--ink); font-size: 14px; }
 .you { margin-left: 8px; padding: 1px 7px; border-radius: 999px; background: var(--blue-soft); color: var(--blue); font-size: 12px; font-weight: 600; vertical-align: 1px; }
@@ -661,7 +688,7 @@ button, .btn, a, .chip, .tabs button, .seg button { touch-action: manipulation; 
 @media (min-width: 861px) { .auth-print { height: 100vh; height: 100dvh; position: sticky; top: 0; gap: 28px; } }
 .draft .ln {
   fill: none; stroke: var(--print-ink-strong); stroke-width: 1.1; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke;
-  stroke-dasharray: 1; stroke-dashoffset: 1; animation: draw-line .7s cubic-bezier(.4, 0, .2, 1) forwards; animation-delay: calc(var(--i) * 16ms + 250ms);
+  stroke-dasharray: 1; stroke-dashoffset: 1; animation: draw-line .7s cubic-bezier(.4, 0, .2, 1) forwards; animation-delay: calc(var(--i) * var(--step, 16ms) + 250ms);
 }
 .draft .grid { stroke: var(--print-ink-3); opacity: .45; stroke-width: .8; animation-duration: 1s; }
 .draft .col, .draft .slab { opacity: .9; }
@@ -672,6 +699,44 @@ button, .btn, a, .chip, .tabs button, .seg button { touch-action: manipulation; 
 .draft .dim .ln { stroke: var(--print-ink-3); opacity: .8; }
 .draft .dim text { fill: var(--print-ink-3); font: 500 11px var(--body); text-anchor: middle; opacity: 0; animation: fade-in .6s ease forwards; animation-delay: 3s; }
 @keyframes draw-line { to { stroke-dashoffset: 0; } }
+/* after the lines: slabs pour floor by floor, the floors still to come dash in, the crane goes to work */
+.draft .pour { fill: var(--print-ink-strong); stroke: none; opacity: 0; animation: pour 1s ease-out forwards; animation-delay: calc(var(--done) + var(--f) * 170ms); }
+@keyframes pour { 0% { opacity: 0; } 35% { opacity: .22; } 100% { opacity: .07; } }
+.draft .ghost { fill: none; stroke: var(--print-ink); stroke-width: 1; stroke-dasharray: 3 4; vector-effect: non-scaling-stroke; opacity: 0; animation: ghost-in .8s ease forwards; animation-delay: var(--done); }
+@keyframes ghost-in { to { opacity: .4; } }
+.draft .level { opacity: 0; animation: fade-in .6s ease forwards; animation-delay: calc(var(--done) + 400ms); }
+.draft .level path { fill: none; stroke: var(--amber); stroke-width: 1.2; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
+.draft .level circle { fill: var(--amber); }
+.draft .level text { fill: var(--amber); font: 600 12px var(--body); text-anchor: end; }
+.draft .rig { opacity: 0; animation: fade-in .5s ease forwards; animation-delay: var(--done); }
+.draft .rig path, .draft .rig line { fill: none; stroke: var(--amber); stroke-width: 1; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.draft .rig .f-top { fill: color-mix(in srgb, var(--amber) 55%, transparent); }
+.draft .rig .f-side { fill: color-mix(in srgb, var(--amber) 30%, transparent); }
+.draft .rig .f-end { fill: color-mix(in srgb, var(--amber) 42%, transparent); }
+.draft .trolley { animation: trolley 13s ease-in-out infinite alternate; animation-delay: calc(var(--done) + 500ms); }
+@keyframes trolley { to { transform: translate(var(--tx), var(--ty)); } }
+.draft .cable { transform-box: fill-box; transform-origin: 50% 0; animation: cable 6s ease-in-out infinite alternate; animation-delay: calc(var(--done) + 500ms); }
+@keyframes cable { to { transform: scaleY(.42); } }
+.draft .load { animation: lift 6s ease-in-out infinite alternate; animation-delay: calc(var(--done) + 500ms); }
+@keyframes lift { to { transform: translateY(calc(var(--L) * -.58)); } }
+.draft .beacon { fill: #FF6B5E; stroke: none; animation: blink 1.8s steps(1) infinite; }
+.draft .beacon.late { animation-delay: .9s; }
+@keyframes blink { 50% { opacity: .12; } }
+
+/* the dashboard title block carries the job drawn to the share certified */
+.hero-draw { display: none; }
+@media (min-width: 1280px) {
+  .hero { grid-template-columns: minmax(0, 1fr) minmax(240px, .85fr) minmax(0, .95fr); }
+  .hero-draw { display: block; align-self: stretch; position: relative; min-height: 230px; margin: -14px -10px -14px -20px; }
+  .hero-draw .draft { position: absolute; inset: 0; width: 100%; height: 100%; }
+}
+/* each project card shows its building risen as far as the work certified */
+.job-print { min-height: 112px; padding-block: 10px; }
+.job-print .code { flex: none; white-space: nowrap; }
+.job-print .draft.mini { width: 190px; height: 100px; flex: 0 1 190px; min-width: 0; margin: -6px -8px -8px auto; }
+.job-print .draft.mini .grid { opacity: .6; }
+.job:hover .draft.mini .load { animation-duration: 2.4s; }
+
 @keyframes fade-in { to { opacity: 1; } }
 
 .empty-art { display: block; width: 118px; height: auto; margin: 0 auto 14px; overflow: visible; }
@@ -681,6 +746,8 @@ button, .btn, a, .chip, .tabs button, .seg button { touch-action: manipulation; 
 .empty-art .f-right { fill: color-mix(in srgb, var(--surface-2) 88%, var(--ink)); }
 .empty-art .inside { fill: color-mix(in srgb, var(--surface-2) 75%, var(--ink)); }
 .empty-art .pallet .f-top { fill: color-mix(in srgb, var(--amber-soft) 70%, var(--surface)); }
+.empty-art .box { animation: settle .6s cubic-bezier(.3, 1.45, .6, 1) both; animation-delay: calc(var(--n) * 110ms + 60ms); }
+@keyframes settle { from { transform: translateY(-16px); opacity: 0; } }
 .empty strong { font-size: 19px; }
 .empty { max-width: 46ch; margin-inline: auto; line-height: 1.5; }
 
@@ -693,8 +760,11 @@ button, .btn, a, .chip, .tabs button, .seg button { touch-action: manipulation; 
 @media (max-width: 860px) { .auth-draw { display: none; } }
 @media (max-height: 760px) and (min-width: 861px) { .auth-pitch h1 { font-size: 34px; } }
 @media (prefers-reduced-motion: reduce) {
-  .draft .ln { animation: none; stroke-dashoffset: 0; }
-  .draft .dim text { animation: none; opacity: 1; }
+  .draft *, .empty-art * { animation: none !important; }
+  .draft .ln { stroke-dashoffset: 0; }
+  .draft .dim text, .draft .rig, .draft .level { opacity: 1; }
+  .draft .pour { opacity: .07; }
+  .draft .ghost { opacity: .4; }
 }
 
 /* ------------------------------------------------------------ approvals board */

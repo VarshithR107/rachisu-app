@@ -5,6 +5,7 @@ import '@fontsource-variable/archivo/wdth.css';
 import '@fontsource/ibm-plex-sans/400.css';
 import '@fontsource/ibm-plex-sans/500.css';
 import '@fontsource/ibm-plex-sans/600.css';
+import './tailwind.css';
 import './styles.css';
 import App from './App';
 
