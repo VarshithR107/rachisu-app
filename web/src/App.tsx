@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { NavLink, Route, Routes, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard, CheckSquare, Building2, FileText, Receipt, Banknote, BookOpen, Percent, Landmark, ShoppingCart, Boxes, Users,
-  Gavel, FileSearch, Radio, BarChart3, History, Settings, Sun, Moon, Menu, Search, ChevronRight, Info, LogOut, PanelLeftClose, PanelLeftOpen,
+  Gavel, FileSearch, Radio, BarChart3, History, Settings, MessageSquare, Camera, Image, FileStack, ListChecks, FolderOpen, Truck, PenLine, KeyRound, Sun, Moon, Menu, Search, ChevronRight, Info, LogOut, PanelLeftClose, PanelLeftOpen,
 } from 'lucide-react';
 import { api, ScopeContext, useApi, User } from './api';
 import { CommandPalette, Dest, NewMenu } from './components/Command';
@@ -22,6 +22,15 @@ import Gst from './pages/Gst';
 import Accounts from './pages/Accounts';
 import Audit from './pages/Audit';
 import Masters from './pages/Masters';
+import SiteNotes from './pages/SiteNotes';
+import Photos from './pages/Photos';
+import Capture from './pages/Capture';
+import RaBills from './pages/RaBills';
+import Boq from './pages/Boq';
+import Documents from './pages/Documents';
+import EwayBills from './pages/EwayBills';
+import Letters from './pages/Letters';
+import Security from './pages/Security';
 import { TenderBand, TenderDetail, TenderSearch, TenderLive } from './pages/Tenders';
 
 type Auth = { user: User | null; needs_setup: boolean; office: string };
@@ -214,6 +223,15 @@ function Office({ user, signOut }: { user: User; signOut: () => void }) {
             <Route path="/accounts" element={<Accounts />} />
             <Route path="/audit" element={<Audit />} />
             <Route path="/settings" element={<Masters />} />
+            <Route path="/site-notes" element={<SiteNotes />} />
+            <Route path="/photos" element={<Photos />} />
+            <Route path="/capture" element={<Capture />} />
+            <Route path="/ra-bills" element={<RaBills />} />
+            <Route path="/boq" element={<Boq />} />
+            <Route path="/documents" element={<Documents />} />
+            <Route path="/documents/eway-bills" element={<EwayBills />} />
+            <Route path="/documents/letters" element={<Letters />} />
+            <Route path="/account/security" element={<Security />} />
             <Route path="/tenders" element={<TenderBand />} />
             <Route path="/tenders/search" element={<TenderSearch />} />
             <Route path="/tenders/live" element={<TenderLive />} />
@@ -245,6 +263,18 @@ function railGroups(meta: any, masterId: number | undefined): { title?: string; 
       { to: '/procurement', label: 'Procurement', icon: ShoppingCart },
       { to: '/inventory', label: 'Inventory', icon: Boxes },
       { to: '/attendance', label: 'Attendance', icon: Users },
+      { to: '/site-notes', label: 'Site notes', icon: MessageSquare, count: meta.unacked_notes },
+      { to: '/capture', label: 'Quick capture', icon: Camera },
+      { to: '/photos', label: 'Photos', icon: Image },
+    ] },
+    { title: 'Billing', links: [
+      { to: '/ra-bills', label: 'Running bills', icon: FileStack },
+      { to: '/boq', label: 'BOQ and estimates', icon: ListChecks },
+    ] },
+    { title: 'Documents', links: [
+      { to: '/documents', label: 'Document store', icon: FolderOpen, end: true },
+      { to: '/documents/eway-bills', label: 'E-way bills', icon: Truck },
+      { to: '/documents/letters', label: 'Letters', icon: PenLine },
     ] },
     { title: 'Money', links: [
       { to: '/expenses', label: 'Expenses', icon: Receipt },
@@ -262,6 +292,7 @@ function railGroups(meta: any, masterId: number | undefined): { title?: string; 
       { to: '/reports', label: 'Reports', icon: BarChart3 },
       { to: '/audit', label: 'Audit trail', icon: History },
       { to: meta.access_requests ? '/settings?tab=users' : '/settings', label: 'Masters and settings', icon: Settings, count: meta.access_requests },
+      { to: '/account/security', label: 'My password', icon: KeyRound },
     ] },
   ];
 }
@@ -274,6 +305,10 @@ const CRUMBS: [RegExp, string, string][] = [
   [/^\/gst/, 'Money', 'GST'], [/^\/accounts/, 'Money', 'Bank accounts'],
   [/^\/tenders\/search/, 'Tenders', 'Search documents'], [/^\/tenders\/live/, 'Tenders', 'Portal list'],
   [/^\/tenders\/\d+/, 'Tenders', 'Tender'], [/^\/tenders/, 'Tenders', '15 to 50 crore band'],
+  [/^\/site-notes/, 'Site', 'Site notes'], [/^\/capture/, 'Site', 'Quick capture'], [/^\/photos/, 'Site', 'Photos'],
+  [/^\/ra-bills/, 'Billing', 'Running bills'], [/^\/boq/, 'Billing', 'BOQ and estimates'],
+  [/^\/documents\/eway-bills/, 'Documents', 'E-way bills'], [/^\/documents\/letters/, 'Documents', 'Letters'], [/^\/documents/, 'Documents', 'Document store'],
+  [/^\/account\/security/, 'Records', 'My password'],
   [/^\/reports/, 'Records', 'Reports'], [/^\/audit/, 'Records', 'Audit trail'], [/^\/settings/, 'Records', 'Masters and settings'],
 ];
 function crumbFor(path: string): [string, string] | null {

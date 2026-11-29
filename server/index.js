@@ -4,9 +4,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { db, migrate, r2, audit, actor, nextRef, allocatePayment, APP_ROOT, CPWD_OUT, docsDb, liveDb } from './db.js';
 import { router as tenders, tenderDetail } from './tenders.js';
+import { migrateModules, mountModules } from './modules/index.js';
+import { UPLOAD_DIR } from './modules/util.js';
 import { router as auth, requireUser, requireUserPage, requireAdmin, sweepSessions, cleanContact, makeUsername, hashPassword, passwordProblem } from './auth.js';
 
 migrate();
+migrateModules();
 sweepSessions();
 const app = express();
 const PORT = Number(process.env.PORT) || 4100;
@@ -54,6 +57,7 @@ app.get('/api/meta', (req, res) => {
     pending: pendingCounts(pid(req)),
     access_requests: req.user.role === 'Admin' ? db.prepare("SELECT COUNT(*) c FROM users WHERE status = 'pending'").get().c : 0,
     notes: db.prepare('SELECT n.*, p.code FROM site_notes n LEFT JOIN projects p ON p.id = n.project_id WHERE acknowledged_at IS NULL ORDER BY n.id DESC').all(),
+    unacked_notes: db.prepare('SELECT COUNT(*) c FROM site_notes WHERE acknowledged_at IS NULL').get().c,
     data_kind: db.prepare("SELECT value FROM settings WHERE key = 'data_kind'").get()?.value || 'live',
     tenders_available: Boolean(docsDb),
     live_available: Boolean(liveDb),
@@ -1081,10 +1085,14 @@ app.put('/api/masters/po-terms', (req, res) => {
 
 // ---------------------------------------------------------------- tenders + static
 app.use('/api/tenders', tenders);
+mountModules(app);
 app.use('/api', (req, res) => bad(res, 'No such endpoint.', 404));
 
 const dossiers = path.join(CPWD_OUT, 'dossiers');
 if (fs.existsSync(dossiers)) app.use('/dossiers', requireUserPage, express.static(dossiers, { maxAge: '1h' }));
+
+// uploaded files (documents, photos, captures) are private to signed-in users
+app.use('/files', requireUserPage, express.static(UPLOAD_DIR, { maxAge: '1h', fallthrough: false }));
 
 const dist = path.join(APP_ROOT, 'web', 'dist');
 if (fs.existsSync(dist)) {

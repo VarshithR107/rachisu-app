@@ -3,3 +3,4 @@ web/dist
 data/*.db*
 .claude/.state/
 .claude/settings.local.json
+data/uploads/

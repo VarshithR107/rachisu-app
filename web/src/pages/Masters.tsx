@@ -5,6 +5,7 @@ import { Field, Load, Modal, Page, Panel, Pill, TabPanel, Tabs, useForm, useTab 
 import { acct, date, inr } from '../lib/format';
 import { Workers } from './Attendance';
 import { useTable } from '../components/table';
+import { ChartOfAccounts, Dropdowns, ErrorLog, FeatureFlags, Notifications, RolesPermissions } from './AdminLists';
 
 /** A modal form that posts to one masters endpoint. */
 function AddForm({ title, path, initial, fields, onClose, onDone, verb = 'Save' }: {
@@ -201,9 +202,17 @@ function MyPassword() {
   );
 }
 
+// settings tabs that fetch their own data rather than the shared masters bundle
+const SETTINGS: Record<string, () => ReturnType<typeof ErrorLog>> = {
+  accounts: () => <ChartOfAccounts />, lists: () => <Dropdowns />, roles: () => <RolesPermissions />,
+  flags: () => <FeatureFlags />, notify: () => <Notifications />, errors: () => <ErrorLog />,
+};
+
 export default function Masters() {
   const s = useApi('masters');
-  const [tab, setTab] = useTab(['company', 'vendors', 'workers', 'users', 'banks', 'hsn', 'terms']);
+  const { user } = useScope();
+  const admin = user.role === 'Admin';
+  const [tab, setTab] = useTab(['company', 'vendors', 'workers', 'users', 'banks', 'hsn', 'terms', 'accounts', 'lists', 'roles', 'flags', 'notify', ...(admin ? ['errors'] : [])]);
   const [modal, setModal] = useState<any | null>(null);
   const done = () => { setModal(null); s.reload(); };
   const vt = useTable(s.data?.vendors, {
@@ -215,9 +224,11 @@ export default function Masters() {
       <Tabs value={tab} onChange={setTab} tabs={[
         { key: 'company', label: 'Company and GST' }, { key: 'vendors', label: 'Vendors', n: s.data?.vendors.length }, { key: 'workers', label: 'Workers' }, { key: 'users', label: s.data?.requests?.length ? `Users, ${s.data.requests.length} asking` : 'Users', n: s.data?.users.length },
         { key: 'banks', label: 'Bank accounts', n: s.data?.bank_accounts.length }, { key: 'hsn', label: 'HSN codes', n: s.data?.hsn.length }, { key: 'terms', label: 'Order terms' },
+        { key: 'accounts', label: 'Chart of accounts' }, { key: 'lists', label: 'Dropdowns' }, { key: 'roles', label: 'Roles and permissions' },
+        { key: 'flags', label: 'Feature flags' }, { key: 'notify', label: 'Notifications' }, ...(admin ? [{ key: 'errors', label: 'Error log' }] : []),
       ]} />
 <TabPanel k={tab}>
-      {tab === 'workers' ? <Workers /> : (
+      {tab === 'workers' ? <Workers /> : SETTINGS[tab] ? SETTINGS[tab]() : (
         <Load s={s}>
           {(d) => (
             <>
