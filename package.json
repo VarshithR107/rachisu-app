@@ -10,7 +10,7 @@
     "build": "tsc --noEmit -p web && vite build",
     "serve": "node server/index.js",
     "start": "npm run build && node server/index.js",
-    "check": "tsc --noEmit -p web && node --check server/index.js && node --check server/auth.js && node --check server/db.js && node --check server/tenders.js && node --check server/seed.js",
+    "check": "tsc --noEmit -p web && node --check server/index.js && node --check server/auth.js && node --check server/otp.js && node --check server/db.js && node --check server/tenders.js && node --check server/seed.js",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check ."

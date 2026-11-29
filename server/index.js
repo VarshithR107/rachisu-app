@@ -8,6 +8,9 @@ import { migrateModules, mountModules } from './modules/index.js';
 import { UPLOAD_DIR } from './modules/util.js';
 import { router as auth, requireUser, requireUserPage, requireAdmin, sweepSessions, cleanContact, makeUsername, hashPassword, passwordProblem } from './auth.js';
 
+// SMS and email settings for sign-in codes live in .env (never committed); see .env.example
+try { process.loadEnvFile(path.join(APP_ROOT, '.env')); } catch { /* no .env: codes print in this window */ }
+
 migrate();
 migrateModules();
 sweepSessions();

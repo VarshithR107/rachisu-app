@@ -626,6 +626,10 @@ button, .btn, a, .chip, .tabs button, .seg button { touch-action: manipulation; 
 .auth-error:empty { display: none; }
 .btn.auth-go { width: 100%; justify-content: center; min-height: 48px; margin-top: 22px; font-size: 16px; }
 .auth-foot { margin-top: 18px; font-size: 13px; color: var(--ink-3); line-height: 1.45; }
+.auth-fields input.auth-code { font: 640 26px/1 var(--head); font-variant-numeric: tabular-nums; letter-spacing: .38em; text-align: center; padding-left: .38em; }
+.auth-dest { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.auth-row { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.auth-row .btn { min-height: 40px; }
 .auth-fields textarea { width: 100%; font-size: 15px; resize: vertical; min-height: 72px; }
 .auth-fields textarea[aria-invalid='true'] { border-color: var(--brick); }
 .auth-lede b { color: var(--ink); font-weight: 600; overflow-wrap: anywhere; }

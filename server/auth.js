@@ -6,6 +6,7 @@
 import crypto from 'node:crypto';
 import express from 'express';
 import { db, audit, requestContext } from './db.js';
+import { createChallenge, checkCode, renewCode, deliver, LIFE_SECONDS, RESEND_SECONDS } from './otp.js';
 
 const COOKIE = 'rs_session';
 const DAY = 24 * 60 * 60 * 1000;
@@ -153,7 +154,7 @@ router.get('/status', (req, res) => {
   res.json({ user: publicUser(u), needs_setup: !u && needsSetup(), office: co?.trade_name || co?.legal_name || '' });
 });
 
-router.post('/login', (req, res) => {
+router.post('/login', async (req, res) => {
   const b = req.body || {};
   const id = parseIdentifier(b.identifier);
   if (!String(b.identifier || '').trim()) return res.status(400).json({ error: 'Enter your email or mobile number.', field: 'identifier' });
@@ -181,9 +182,43 @@ router.post('/login', (req, res) => {
     return res.status(401).json({ error: `That ${id.kind === 'email' ? 'email' : 'mobile number'} and password do not match an account.` });
   }
   fails.delete(key);
-  startSession(req, res, user, Boolean(b.remember));
-  requestContext.run({ username: user.username }, () => audit('signed in', 'user', user.username, id.kind === 'email' ? 'with email' : 'with mobile number'));
+  const codeWait = lockedFor(`otp|${user.id}`);
+  if (codeWait) return res.status(429).json({ error: `Too many wrong codes. Wait ${Math.ceil(codeWait / 60000)} minutes and try again.` });
+  // the password is right; the session starts only after the one-time code comes back
+  const { id: challenge, code } = createChallenge(user, { remember: Boolean(b.remember), kind: id.kind, ip: req.ip });
+  const where = await deliver(user, code, officeName());
+  requestContext.run({ username: user.username }, () => audit('sign-in code sent', 'user', user.username, where.sent.join(', ') || 'server window'));
+  res.json({ otp_required: true, challenge, ...where, expires_in: LIFE_SECONDS, resend_in: RESEND_SECONDS });
+});
+
+const officeName = () => {
+  const co = db.prepare('SELECT trade_name, legal_name FROM company WHERE id = 1').get();
+  return co?.trade_name || co?.legal_name || 'Rachisu site office';
+};
+
+router.post('/verify-otp', (req, res) => {
+  const b = req.body || {};
+  const r = checkCode(b.challenge, b.code);
+  // wrong codes count across fresh sign-ins too, so a known password cannot buy endless guesses
+  if (!r.ok && r.field === 'code' && r.userId) noteFail(`otp|${r.userId}`);
+  if (r.ok) fails.delete(`otp|${r.challenge.userId}`);
+  if (!r.ok) return res.status(r.status).json({ error: r.error, field: r.field, expired: r.gone || undefined });
+  const c = r.challenge;
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(c.userId);
+  // switched off by an admin while the code was on its way
+  if (!user || !user.active || user.status === 'pending') return res.status(401).json({ error: 'This account can no longer sign in. Ask an admin.', expired: true });
+  startSession(req, res, user, c.remember);
+  requestContext.run({ username: user.username }, () => audit('signed in', 'user', user.username, `${c.kind === 'email' ? 'with email' : 'with mobile number'} and a one-time code`));
   res.json({ user: publicUser(user) });
+});
+
+router.post('/resend-otp', async (req, res) => {
+  const r = renewCode((req.body || {}).challenge);
+  if (r.error) return res.status(r.status).json({ error: r.error, expired: r.gone || undefined });
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(r.challenge.userId);
+  if (!user || !user.active) return res.status(401).json({ error: 'This account can no longer sign in. Ask an admin.', expired: true });
+  const where = await deliver(user, r.code, officeName());
+  res.json({ ok: true, ...where, expires_in: LIFE_SECONDS, resend_in: RESEND_SECONDS });
 });
 
 router.post('/logout', (req, res) => {

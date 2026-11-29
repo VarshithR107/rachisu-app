@@ -14,7 +14,7 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   const data = await res.json().catch(() => ({}));
   // the session ran out or was ended elsewhere: the app swaps back to the sign-in screen
   if (res.status === 401 && data.signed_out) window.dispatchEvent(new Event('rachisu:signed-out'));
-  if (!res.ok) throw Object.assign(new Error(data.error || `The server answered ${res.status}.`), { field: data.field as string | undefined });
+  if (!res.ok) throw Object.assign(new Error(data.error || `The server answered ${res.status}.`), { field: data.field as string | undefined, expired: Boolean(data.expired) });
   return data as T;
 }
 

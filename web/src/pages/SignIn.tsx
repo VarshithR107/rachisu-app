@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
-import { Eye, EyeOff, Mail, Smartphone, AtSign, LogIn, ShieldCheck, UserPlus, Clock, ArrowLeft } from 'lucide-react';
+import { Eye, EyeOff, Mail, Smartphone, AtSign, LogIn, ShieldCheck, UserPlus, Clock, ArrowLeft, KeyRound, RotateCw } from 'lucide-react';
 import { api, User } from '../api';
 import { BuildingDraft } from '../components/Drawings';
 
@@ -34,19 +34,35 @@ function Password({ id, value, onChange, autoComplete, invalid, describedBy }: {
   );
 }
 
+/** What the server says after a right password: where the one-time code went. */
+type Sent = { challenge: string; sent: string[]; failed: string[]; console: boolean; resend_in: number };
+
 export default function SignIn({ setup, office, onSignedIn }: { setup: boolean; office: string; onSignedIn: (u: User) => void }) {
   const [v, setV] = useState({ identifier: '', password: '', remember: true, name: '', email: '', phone: '', note: '', website: '' });
   const [error, setError] = useState<{ msg: string; field?: string } | null>(null);
   const [busy, setBusy] = useState(false);
   // 'request' asks an admin for an account; 'sent' confirms it went
-  const [mode, setMode] = useState<'signin' | 'request' | 'sent'>('signin');
+  const [mode, setMode] = useState<'signin' | 'request' | 'sent' | 'code'>('signin');
+  const [otp, setOtp] = useState<Sent | null>(null);
+  const [code, setCode] = useState('');
+  const [note, setNote] = useState('');
+  // seconds until another code may be asked for
+  const [wait, setWait] = useState(0);
+  useEffect(() => {
+    if (wait <= 0) return;
+    const t = setTimeout(() => setWait((w) => w - 1), 1000);
+    return () => clearTimeout(t);
+  }, [wait]);
   const opened = useRef(Date.now());
   const first = useRef<HTMLInputElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const carry = useRef('');
   useEffect(() => {
     if (mode === 'sent') heading.current?.focus(); else first.current?.focus();
     if (mode === 'request') opened.current = Date.now();
-    setError(null);
+    // a reason to show on the new step (an expired code), carried across the step change
+    setError(carry.current ? { msg: carry.current } : null);
+    carry.current = '';
   }, [setup, mode]);
 
   const set = (k: keyof typeof v) => (x: any) => setV((s) => ({ ...s, [k]: x?.target ? (x.target.type === 'checkbox' ? x.target.checked : x.target.value) : x }));
@@ -63,13 +79,40 @@ export default function SignIn({ setup, office, onSignedIn }: { setup: boolean; 
         setBusy(false); setMode('sent');
         return;
       }
-      const r = setup
-        ? await api<{ user: User }>('auth/setup', { body: { name: v.name, email: v.email, phone: v.phone, password: v.password } })
-        : await api<{ user: User }>('auth/login', { body: { identifier: v.identifier, password: v.password, remember: v.remember } });
-      onSignedIn(r.user);
+      if (mode === 'code') {
+        const r = await api<{ user: User }>('auth/verify-otp', { body: { challenge: otp?.challenge, code } });
+        onSignedIn(r.user);
+        return;
+      }
+      if (setup) {
+        const r = await api<{ user: User }>('auth/setup', { body: { name: v.name, email: v.email, phone: v.phone, password: v.password } });
+        onSignedIn(r.user);
+        return;
+      }
+      const r = await api<Sent & { user?: User }>('auth/login', { body: { identifier: v.identifier, password: v.password, remember: v.remember } });
+      if (r.user) { onSignedIn(r.user); return; }
+      setOtp(r); setCode(''); setNote(''); setWait(r.resend_in);
+      setV((s) => ({ ...s, password: '' }));
+      setBusy(false); setMode('code');
     } catch (err: any) {
-      setError({ msg: err.message, field: err.field });
+      if (mode === 'code' && err.expired) {
+        // the code is gone for good: start over at the password, keeping the reason on screen
+        carry.current = err.message; setMode('signin'); setOtp(null);
+      } else setError({ msg: err.message, field: err.field });
       setBusy(false);
+    }
+  };
+  const resend = async () => {
+    if (!otp || wait > 0) return;
+    setError(null); setNote('');
+    try {
+      const r = await api<Sent>('auth/resend-otp', { body: { challenge: otp.challenge } });
+      setOtp({ ...otp, ...r }); setCode(''); setWait(r.resend_in);
+      setNote('A new code is on its way. The old one no longer works.');
+      first.current?.focus();
+    } catch (err: any) {
+      if (err.expired) { carry.current = err.message; setMode('signin'); setOtp(null); }
+      else setError({ msg: err.message });
     }
   };
   const bad = (f: string) => error?.field === f;
@@ -116,6 +159,25 @@ export default function SignIn({ setup, office, onSignedIn }: { setup: boolean; 
                 <label htmlFor="s-pass">Password</label>
                 <Password id="s-pass" value={v.password} onChange={set('password')} autoComplete="new-password" invalid={bad('password')} describedBy="s-pass-hint" />
                 <p className="auth-hint" id="s-pass-hint">At least 8 characters, with letters and numbers.</p>
+              </div>
+            </>
+          ) : mode === 'code' && otp ? (
+            <>
+              <span className="auth-step"><KeyRound aria-hidden />Step 2 of 2</span>
+              <h2>Enter the code</h2>
+              <p className="auth-lede">
+                {otp.sent.length > 0
+                  ? <>We sent a 6-digit code to {otp.sent.map((x, i) => <span key={x}>{i > 0 && ' and '}<b className="auth-dest">{x}</b></span>)}. It works for 5 minutes.</>
+                  : <>No text or email could be sent from this computer. The code is printed in the server window: ask the office for it. It works for 5 minutes.</>}
+              </p>
+              {otp.sent.length > 0 && otp.failed.length > 0 && (
+                <p className="auth-hint">The code could not be sent to your {otp.failed.join(' or ')} this time.</p>
+              )}
+              <div className="auth-fields">
+                <label htmlFor="otp">6-digit code</label>
+                <input ref={first} id="otp" className="auth-code" value={code} inputMode="numeric" autoComplete="one-time-code" maxLength={6} pattern="[0-9]*"
+                  onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} aria-invalid={bad('code') || undefined} aria-describedby="otp-hint" />
+                <p className="auth-hint" id="otp-hint" aria-live="polite">{note || 'Check your phone messages or your inbox, including spam.'}</p>
               </div>
             </>
           ) : mode === 'sent' ? (
@@ -181,7 +243,17 @@ export default function SignIn({ setup, office, onSignedIn }: { setup: boolean; 
 
           <div className="auth-error" role="alert" aria-live="assertive">{error?.msg}</div>
 
-          {mode === 'sent' && !setup ? (
+          {mode === 'code' && !setup ? (
+            <>
+              <button className="btn primary auth-go" disabled={busy || code.length !== 6}><ShieldCheck aria-hidden />{busy ? 'Checking…' : 'Check code and sign in'}</button>
+              <div className="auth-row">
+                <button type="button" className="btn quiet" onClick={() => { setMode('signin'); setOtp(null); }}><ArrowLeft aria-hidden />Start again</button>
+                <button type="button" className="btn quiet" onClick={resend} disabled={wait > 0} aria-live="polite">
+                  <RotateCw aria-hidden />{wait > 0 ? `Send a new code in ${wait}s` : 'Send a new code'}
+                </button>
+              </div>
+            </>
+          ) : mode === 'sent' && !setup ? (
             <button type="button" className="btn primary auth-go" onClick={() => setMode('signin')}><LogIn aria-hidden />Go to sign in</button>
           ) : mode === 'request' && !setup ? (
             <>
