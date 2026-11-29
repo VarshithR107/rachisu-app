@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { Download, Printer } from 'lucide-react';
 import { api, useApi, useScope } from '../api';
-import { downloadCsv, Empty, Field, Load, Page, Panel, Tabs, useTab } from '../components/ui';
+import { downloadCsv, Empty, Field, Load, Page, Panel, TabPanel, Tabs, useTab } from '../components/ui';
 import { date, month, num } from '../lib/format';
+import { useTable } from '../components/table';
 
 function cell(col: string, v: any) {
   if (v == null) return '';
@@ -14,6 +15,8 @@ function cell(col: string, v: any) {
 
 function Result({ r }: { r: { title: string; columns: string[]; rows: any[][] } }) {
   const numeric = r.columns.map((_, i) => r.rows.length > 0 && r.rows.every((row) => row[i] == null || typeof row[i] === 'number'));
+  // a report is printed and downloaded whole, so it sorts but never pages
+  const t = useTable(r.rows, { sort: Object.fromEntries(r.columns.map((_, i) => [String(i), (row: any[]) => row[i]])), pageSize: 100000 });
   const totals = r.columns.map((c, i) => (numeric[i] && /₹|Bills|Man-days|Payments|Quantity|hours/.test(c) ? r.rows.reduce((a, row) => a + (row[i] || 0), 0) : null));
   return (
     <Panel title={r.title} note={`${r.rows.length} row${r.rows.length === 1 ? '' : 's'}`} actions={<>
@@ -22,8 +25,8 @@ function Result({ r }: { r: { title: string; columns: string[]; rows: any[][] } 
     </>}>
       {r.rows.length ? (
         <div className="tbl-wrap"><table className="tbl">
-          <thead><tr>{r.columns.map((c, i) => <th key={c} className={numeric[i] ? 'num' : ''}>{c}</th>)}</tr></thead>
-          <tbody>{r.rows.map((row, k) => <tr key={k}>{row.map((v, i) => <td key={i} className={numeric[i] ? 'num' : ''}>{cell(r.columns[i], v)}</td>)}</tr>)}</tbody>
+          <thead><tr>{r.columns.map((c, i) => <Fragment key={c}>{t.th(String(i), c, { num: numeric[i] })}</Fragment>)}</tr></thead>
+          <tbody>{t.rows.map((row, k) => <tr key={k}>{row.map((v, i) => <td key={i} className={numeric[i] ? 'num' : ''}>{cell(r.columns[i], v)}</td>)}</tr>)}</tbody>
           {r.rows.length > 1 && totals.some((t) => t != null) && (
             <tfoot><tr>{totals.map((t, i) => <td key={i} className={numeric[i] ? 'num' : ''}>{i === 0 && t == null ? 'Total' : t != null ? cell(r.columns[i], t) : ''}</td>)}</tr></tfoot>
           )}
@@ -89,6 +92,7 @@ export default function Reports() {
   return (
     <Page title="Reports" sub="Ready-made reports for the questions asked most, and a builder for the rest. Every report follows the project chosen in the top bar.">
       <Tabs value={tab} onChange={setTab} tabs={[{ key: 'ready', label: 'Ready-made' }, { key: 'build', label: 'Build your own' }]} />
+<TabPanel k={tab}>
       {tab === 'ready' && (
         <>
           <Load s={list}>{(items) => (
@@ -100,6 +104,7 @@ export default function Reports() {
         </>
       )}
       {tab === 'build' && <Builder />}
+</TabPanel>
     </Page>
   );
 }

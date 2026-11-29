@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { Plus } from 'lucide-react';
 import { api, useApi, useScope } from '../api';
 import { Empty, Field, Load, Modal, Page, Panel, Strip, useForm } from '../components/ui';
+import { countBy, Facets, useTable } from '../components/table';
 import { acct, date, inr, short, todayIso } from '../lib/format';
 
 function MakePayment({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
@@ -29,7 +30,7 @@ function MakePayment({ onClose, onSaved }: { onClose: () => void; onSaved: () =>
       {f.error && <div className="err">{f.error}</div>}
       <div className="form">
         <Field label="Vendor"><select value={f.v.vendor_id} onChange={f.set('vendor_id')}><option value="">Choose a vendor</option>{meta.vendors.filter((v: any) => v.kind !== 'contractor').map((v: any) => <option key={v.id} value={v.id}>{v.name}</option>)}</select></Field>
-        <Field label="Amount (₹)" hint={open.data ? `${inr(open.data.outstanding)} is owed on approved bills` : undefined}><input inputMode="decimal" value={f.v.amount} onChange={f.set('amount')} /></Field>
+        <Field label="Amount" suffix="₹" hint={open.data ? `${inr(open.data.outstanding)} is owed on approved bills` : undefined}><input inputMode="decimal" value={f.v.amount} onChange={f.set('amount')} /></Field>
         <Field label="Payment date"><input type="date" max={todayIso()} value={f.v.pay_date} onChange={f.set('pay_date')} /></Field>
         <Field label="Mode"><select value={f.v.mode} onChange={f.set('mode')}>{['Bank Transfer', 'Cheque', 'UPI', 'Credit Card', 'Cash'].map((m) => <option key={m}>{m}</option>)}</select></Field>
         {f.v.mode !== 'Cash' && <Field label="Paid from"><select value={f.v.bank_account_id} onChange={f.set('bank_account_id')}>{meta.bank_accounts.map((b: any) => <option key={b.id} value={b.id}>{b.bank}, {acct(b.account_no)}</option>)}</select></Field>}
@@ -64,32 +65,43 @@ export default function Payments() {
   const [sp, setSp] = useSearchParams();
   const [kind, setKind] = useState('all');
   const [find, setFind] = useState('');
-  const s = useApi(q(`payments?kind=${kind}`));
+  // kind is filtered here, not on the server, so each chip can show its count
+  const s = useApi(q('payments?kind=all'));
   const adding = sp.get('new') === '1';
   const close = () => { sp.delete('new'); setSp(sp, { replace: true }); };
+  const rows = useMemo(() => (s.data?.rows || []).filter((r: any) =>
+    (kind === 'all' || r.kind === kind) && (!find || `${r.vendor} ${r.payment_id} ${r.utr || ''}`.toLowerCase().includes(find.toLowerCase()))), [s.data, kind, find]);
+  const counts = countBy(s.data?.rows, (r: any) => r.kind);
+  const t = useTable(rows, {
+    sort: { payment: (r: any) => r.id, date: (r: any) => r.pay_date, payee: (r: any) => r.vendor, mode: (r: any) => r.mode, amount: (r: any) => r.amount },
+    initial: { key: 'date', dir: 'desc' },
+  });
   return (
     <Page title="Payments" sub="Money paid to vendors and labour teams. A vendor payment is set against that vendor's oldest unpaid bills first."
       actions={<button className="btn primary" onClick={() => setSp({ new: '1' })}><Plus aria-hidden />Make a payment</button>}>
       <Load s={s}>
-        {(d) => {
-          const rows = d.rows.filter((r: any) => !find || `${r.vendor} ${r.payment_id} ${r.utr || ''}`.toLowerCase().includes(find.toLowerCase()));
-          return (
-            <>
-              <Strip items={[
-                { k: 'Payments', v: d.totals.count },
-                { k: 'Total paid', v: short(d.totals.amount) },
-                { k: 'Paid this month', v: short(d.totals.this_month) },
-              ]} />
-              <div className="filters">
-                <input className="grow" type="search" placeholder="Search payee, payment number or UTR" value={find} onChange={(e) => setFind(e.target.value)} aria-label="Search payments" />
-                <select value={kind} onChange={(e) => setKind(e.target.value)} aria-label="Kind"><option value="all">Vendors and labour</option><option value="vendor">Vendors only</option><option value="labour">Labour only</option></select>
-              </div>
-              <Panel>
-                {rows.length ? (
+        {(d) => (
+          <>
+            <Strip items={[
+              { k: 'Payments', v: d.totals.count },
+              { k: 'Total paid', v: short(d.totals.amount) },
+              { k: 'Paid this month', v: short(d.totals.this_month) },
+            ]} />
+            <div className="filters">
+              <input className="grow" type="search" placeholder="Search payee, payment number or UTR" value={find} onChange={(e) => setFind(e.target.value)} aria-label="Search payments" />
+            </div>
+            <Facets label="Paid to" value={kind} onChange={setKind} options={[
+              { key: 'all', label: 'All payments', n: d.rows.length },
+              { key: 'vendor', label: 'Vendors', n: counts.vendor || 0 },
+              { key: 'labour', label: 'Labour teams', n: counts.labour || 0 },
+            ]} />
+            <Panel>
+              {rows.length ? (
+                <>
                   <div className="tbl-wrap">
                     <table className="tbl">
-                      <thead><tr><th>Payment</th><th>Date</th><th>Paid to</th><th>Mode</th><th>Paid from</th><th>UTR or cheque</th><th className="num">Amount</th><th>Set against</th></tr></thead>
-                      <tbody>{rows.map((r: any) => (
+                      <thead><tr>{t.th('payment', 'Payment')}{t.th('date', 'Date')}{t.th('payee', 'Paid to')}{t.th('mode', 'Mode')}<th>Paid from</th><th>UTR or cheque</th>{t.th('amount', 'Amount', { num: true })}<th>Set against</th></tr></thead>
+                      <tbody>{t.rows.map((r: any) => (
                         <tr key={r.id}>
                           <td className="ref">{r.payment_id}</td>
                           <td className="nowrap">{date(r.pay_date)}</td>
@@ -103,11 +115,12 @@ export default function Payments() {
                       ))}</tbody>
                     </table>
                   </div>
-                ) : <Empty title="No payments match" />}
-              </Panel>
-            </>
-          );
-        }}
+                  {t.pager}
+                </>
+              ) : <Empty title="No payments match">Clear the search, or pick another chip above.</Empty>}
+            </Panel>
+          </>
+        )}
       </Load>
       {adding && <MakePayment onClose={close} onSaved={() => { close(); s.reload(); }} />}
     </Page>

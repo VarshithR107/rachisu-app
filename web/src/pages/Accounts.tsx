@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Wand2 } from 'lucide-react';
 import { api, useApi, useScope } from '../api';
-import { Empty, Load, Page, Panel, Pill, Strip, Tabs, useTab } from '../components/ui';
+import { Empty, Load, Page, Panel, Pill, Strip, TabPanel, Tabs, useTab } from '../components/ui';
 import { acct, date, inr, short } from '../lib/format';
 
 export default function Accounts() {
@@ -49,6 +49,7 @@ export default function Accounts() {
                 { key: 'open', label: 'Statement lines not matched', n: m.unreconciled_lines }, { key: 'all', label: 'Whole statement', n: d.lines.length },
                 { key: 'missing', label: 'Payments missing from the statement', n: d.missing.length },
               ]} />
+<TabPanel k={tab}>
               {tab !== 'missing' ? (
                 <Panel>{rows.length ? (
                   <div className="tbl-wrap"><table className="tbl">
@@ -70,6 +71,7 @@ export default function Accounts() {
                   </table></div>
                 ) : <Empty title="Every bank payment in this period appears on a statement" />}</Panel>
               )}
+</TabPanel>
             </>
           );
         }}

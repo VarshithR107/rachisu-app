@@ -1,8 +1,9 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { RefreshCw } from 'lucide-react';
+import { ArrowDown, ChevronLeft, ChevronRight, ChevronsUpDown, RefreshCw } from 'lucide-react';
 import { api, useApi, useScope } from '../api';
-import { Empty, Field, Load, Modal, Page, Panel, Pill, Strip, Tabs, useForm, useTab } from '../components/ui';
+import { Empty, Field, Load, Modal, Page, Panel, Pill, Strip, TabPanel, Tabs, useForm, useTab } from '../components/ui';
+import { Facets } from '../components/table';
 import { inr, num, short, todayIso } from '../lib/format';
 import { Clauses, Facts, Sheets } from './ProjectMaster';
 
@@ -18,6 +19,14 @@ export function TenderBand() {
   const s = useApi(`tenders?${qs}`);
   const set = (k: string) => (e: any) => { setF((x) => ({ ...x, [k]: e.target.type === 'checkbox' ? (e.target.checked ? '1' : '') : e.target.value })); setOffset(0); };
   const nav = useNavigate();
+  // the server sorts this list, largest, latest or longest first
+  const sortTh = (key: string, label: string, isNum = false) => (
+    <th className={isNum ? 'num' : undefined} aria-sort={f.sort === key ? 'descending' : 'none'}>
+      <button type="button" className={`th-sort ${f.sort === key ? 'on' : ''}`} onClick={() => { setF((x) => ({ ...x, sort: key })); setOffset(0); }}>
+        {label}{f.sort === key ? <ArrowDown aria-hidden /> : <ChevronsUpDown aria-hidden />}
+      </button>
+    </th>
+  );
   return (
     <Page title="Tenders, 15 to 50 crore" sub="Every CPWD tender in the band you bid in, with its documents already read: the facts, the clauses that are out of the ordinary, and the drawings.">
       {sum.data && (
@@ -31,18 +40,23 @@ export function TenderBand() {
       )}
       <div className="filters">
         <input className="grow" type="search" placeholder="Search by work, office, NIT number or tender ID" value={text} onChange={(e) => setText(e.target.value)} aria-label="Search tenders" />
-        <select value={f.status} onChange={set('status')} aria-label="Status"><option value="all">Any status</option><option value="evaluation">Under evaluation</option><option value="awarded">Awarded</option><option value="cancelled">Cancelled</option></select>
         <label>From ₹ <input style={{ width: 70 }} inputMode="numeric" placeholder="15" value={f.min} onChange={set('min')} aria-label="Minimum crore" /> Cr</label>
         <label>to <input style={{ width: 70 }} inputMode="numeric" placeholder="50" value={f.max} onChange={set('max')} aria-label="Maximum crore" /> Cr</label>
         <select value={f.sort} onChange={set('sort')} aria-label="Sort"><option value="closing">Latest closing first</option><option value="cost">Largest first</option><option value="pages">Most pages first</option><option value="confidence">Least certain facts first</option></select>
         <label><input type="checkbox" checked={f.drawings === '1'} onChange={set('drawings')} /> With drawings</label>
       </div>
+      <Facets label="Tender status" value={f.status} onChange={(v) => { setF((x) => ({ ...x, status: v })); setOffset(0); }} options={[
+        { key: 'all', label: 'Any status', n: sum.data ? sum.data.tenders : null },
+        { key: 'evaluation', label: 'Under evaluation', n: sum.data ? sum.data.by.evaluation : null },
+        { key: 'awarded', label: 'Awarded', n: sum.data ? sum.data.by.awarded : null },
+        { key: 'cancelled', label: 'Cancelled', n: sum.data ? sum.data.by.cancelled : null },
+      ]} />
       <Panel>
         <Load s={s}>
           {(d) => d.rows.length ? (
             <>
               <div className="tbl-wrap"><table className="tbl">
-                <thead><tr><th>Tender</th><th>Name of work</th><th className="num">Estimated cost</th><th>Closed</th><th>Period</th><th className="num">Pages</th><th className="num">Clauses</th><th>Status</th></tr></thead>
+                <thead><tr><th>Tender</th><th>Name of work</th>{sortTh('cost', 'Estimated cost', true)}{sortTh('closing', 'Closed')}<th>Period</th>{sortTh('pages', 'Pages', true)}<th className="num">Clauses</th><th>Status</th></tr></thead>
                 <tbody>{d.rows.map((t: any) => (
                   <tr key={t.tender_id} className="pick" onClick={() => nav(`/tenders/${t.tender_id}`)}>
                     <td className="ref"><Link to={`/tenders/${t.tender_id}`} onClick={(e) => e.stopPropagation()}>{t.tender_id}</Link>{t.project_code && <div className="sub">Your project {t.project_code}</div>}</td>
@@ -52,10 +66,11 @@ export function TenderBand() {
                   </tr>
                 ))}</tbody>
               </table></div>
-              <div className="panel-head" style={{ borderBottom: 0, borderTop: '1px solid var(--rule)' }}>
-                <span className="muted" style={{ flex: 1 }}>{offset + 1} to {offset + d.rows.length} of {num(d.total)}</span>
-                <button className="btn sm" disabled={!offset} onClick={() => setOffset(Math.max(0, offset - 50))}>Previous 50</button>
-                <button className="btn sm" disabled={offset + 50 >= d.total} onClick={() => setOffset(offset + 50)}>Next 50</button>
+              <div className="pager">
+                <span>{num(offset + 1)} to {num(offset + d.rows.length)} of {num(d.total)}</span>
+                <button type="button" className="icon-btn" disabled={!offset} onClick={() => setOffset(Math.max(0, offset - 50))} aria-label="Previous 50"><ChevronLeft /></button>
+                <span className="pager-n" aria-live="polite">Page {Math.floor(offset / 50) + 1} of {Math.max(1, Math.ceil(d.total / 50))}</span>
+                <button type="button" className="icon-btn" disabled={offset + 50 >= d.total} onClick={() => setOffset(offset + 50)} aria-label="Next 50"><ChevronRight /></button>
               </div>
             </>
           ) : <Empty title="No tender matches these filters">Widen the cost range or clear the search.</Empty>}
@@ -79,7 +94,7 @@ function OpenProject({ t, onClose }: { t: any; onClose: () => void }) {
       <p className="muted" style={{ marginBottom: 14 }}>The name of work, NIT number, estimate, earnest money and completion period are copied from the tender. Its facts, clauses and drawings then show in the project master.</p>
       <div className="form">
         <Field label="Project code" hint="For example CUPK-002"><input value={f.v.code} onChange={f.set('code')} /></Field>
-        <Field label="Your quoted value (₹)" hint={`Estimate is ${inr(t.est_cost)}`}><input inputMode="numeric" value={f.v.quoted_value} onChange={f.set('quoted_value')} /></Field>
+        <Field label="Your quoted value" suffix="₹" hint={`Estimate is ${inr(t.est_cost)}`}><input inputMode="numeric" value={f.v.quoted_value} onChange={f.set('quoted_value')} /></Field>
         <Field label="Start date"><input type="date" value={f.v.start_date} onChange={f.set('start_date')} /></Field>
         <Field label="Client"><input value={f.v.client} onChange={f.set('client')} /></Field>
         <Field label="Location"><input value={f.v.location} onChange={f.set('location')} /></Field>
@@ -114,6 +129,7 @@ export function TenderDetail() {
             { key: 'facts', label: 'Facts', n: t.fields.length }, { key: 'clauses', label: 'Clauses', n: t.clauses.length },
             { key: 'drawings', label: 'Drawings', n: t.sheets.length }, { key: 'documents', label: 'Documents', n: t.documents.length },
           ]} />
+<TabPanel k={tab}>
           {tab === 'facts' && <Panel title="Facts read from the documents" note="Each with the page it came from">{t.fields.length ? <Facts fields={t.fields} /> : <Empty title="No facts could be read from this tender's documents" />}</Panel>}
           {tab === 'clauses' && <Panel title="Clauses worth reading" note="Picked because few other tenders carry them"><Clauses clauses={t.clauses} /></Panel>}
           {tab === 'drawings' && <Panel title="Drawing sheets" note={t.drawing_pages ? `${t.drawing_pages} drawing pages found` : undefined}><Sheets t={t} /></Panel>}
@@ -128,6 +144,7 @@ export function TenderDetail() {
               </table></div>
             </Panel>
           )}
+</TabPanel>
           {opening && <OpenProject t={t} onClose={() => setOpening(false)} />}
         </Page>
       )}

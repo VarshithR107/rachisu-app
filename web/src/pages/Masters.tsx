@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { KeyRound, Mail, Plus, Smartphone, UserCheck, UserX } from 'lucide-react';
 import { api, useApi, useScope } from '../api';
-import { Field, Load, Modal, Page, Panel, Pill, Tabs, useForm, useTab } from '../components/ui';
+import { Field, Load, Modal, Page, Panel, Pill, TabPanel, Tabs, useForm, useTab } from '../components/ui';
 import { acct, date, inr } from '../lib/format';
 import { Workers } from './Attendance';
+import { useTable } from '../components/table';
 
 /** A modal form that posts to one masters endpoint. */
 function AddForm({ title, path, initial, fields, onClose, onDone, verb = 'Save' }: {
@@ -205,12 +206,17 @@ export default function Masters() {
   const [tab, setTab] = useTab(['company', 'vendors', 'workers', 'users', 'banks', 'hsn', 'terms']);
   const [modal, setModal] = useState<any | null>(null);
   const done = () => { setModal(null); s.reload(); };
+  const vt = useTable(s.data?.vendors, {
+    sort: { name: (v: any) => v.name, kind: (v: any) => v.kind, state: (v: any) => v.state, bills: (v: any) => v.bills || 0, status: (v: any) => v.status },
+    initial: { key: 'name', dir: 'asc' },
+  });
   return (
     <Page title="Masters and settings" sub="The lists everything else picks from. Change them here once.">
       <Tabs value={tab} onChange={setTab} tabs={[
         { key: 'company', label: 'Company and GST' }, { key: 'vendors', label: 'Vendors', n: s.data?.vendors.length }, { key: 'workers', label: 'Workers' }, { key: 'users', label: s.data?.requests?.length ? `Users, ${s.data.requests.length} asking` : 'Users', n: s.data?.users.length },
         { key: 'banks', label: 'Bank accounts', n: s.data?.bank_accounts.length }, { key: 'hsn', label: 'HSN codes', n: s.data?.hsn.length }, { key: 'terms', label: 'Order terms' },
       ]} />
+<TabPanel k={tab}>
       {tab === 'workers' ? <Workers /> : (
         <Load s={s}>
           {(d) => (
@@ -219,12 +225,13 @@ export default function Masters() {
               {tab === 'vendors' && (
                 <Panel title="Vendors and labour teams" note="A new vendor can be billed against once approved" actions={<button className="btn primary sm" onClick={() => setModal({ kind: 'vendor', row: { name: '', kind: 'supplier', gstin: '', state: '', phone: '', pan: '', tds_pct: '0' } })}><Plus aria-hidden />Add a vendor</button>}>
                   <div className="tbl-wrap"><table className="tbl">
-                    <thead><tr><th>Name</th><th>Kind</th><th>GSTIN</th><th>State</th><th>Phone</th><th className="num">TDS</th><th className="num">Bills</th><th>Status</th><th /></tr></thead>
-                    <tbody>{d.vendors.map((v: any) => (
+                    <thead><tr>{vt.th('name', 'Name')}{vt.th('kind', 'Kind')}<th>GSTIN</th>{vt.th('state', 'State')}<th>Phone</th><th className="num">TDS</th>{vt.th('bills', 'Bills', { num: true })}{vt.th('status', 'Status')}<th><span className="sr-only">Edit</span></th></tr></thead>
+                    <tbody>{vt.rows.map((v: any) => (
                       <tr key={v.id}><td>{v.name}</td><td>{v.kind === 'contractor' ? 'labour team' : v.kind}</td><td className="ref">{v.gstin || <span className="muted">Unregistered</span>}</td><td>{v.state}</td><td className="nowrap">{v.phone}</td><td className="num">{v.tds_pct ? `${v.tds_pct}%` : ''}</td><td className="num">{v.bills || ''}</td><td><Pill s={v.status} /></td>
                         <td><button className="btn quiet sm" onClick={() => setModal({ kind: 'vendor', row: { ...v, tds_pct: String(v.tds_pct ?? 0) } })}>Edit</button></td></tr>
                     ))}</tbody>
                   </table></div>
+                  {vt.pager}
                 </Panel>
               )}
               {tab === 'users' && <Users d={d} reload={s.reload} onEdit={(row: any) => setModal({ kind: 'user', row })} />}
@@ -249,6 +256,7 @@ export default function Masters() {
           )}
         </Load>
       )}
+</TabPanel>
       {modal?.kind === 'vendor' && <AddForm title={modal.row.id ? `Edit ${modal.row.name}` : 'Add a vendor'} path="masters/vendors" initial={modal.row} onClose={() => setModal(null)} onDone={done} verb={modal.row.id ? 'Save changes' : 'Add vendor'} fields={[
         { k: 'name', label: 'Name', full: true }, { k: 'kind', label: 'Kind', options: ['supplier', 'service', 'contractor'], hint: 'Contractor means a labour team' }, { k: 'gstin', label: 'GSTIN', hint: 'Leave blank if unregistered' },
         { k: 'state', label: 'State' }, { k: 'phone', label: 'Phone' }, { k: 'pan', label: 'PAN' }, { k: 'tds_pct', label: 'TDS to deduct (%)' },

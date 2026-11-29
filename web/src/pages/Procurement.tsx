@@ -1,7 +1,9 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Plus, Trash2 } from 'lucide-react';
 import { api, useApi, useScope } from '../api';
-import { Empty, Field, Load, Modal, Page, Panel, Pill, Tabs, useForm, useTab } from '../components/ui';
+import { Empty, Field, Load, Modal, Page, Panel, Pill, TabPanel, Tabs, useForm, useTab } from '../components/ui';
+import { countBy, Facets, useTable } from '../components/table';
 import { date, inr, num, todayIso } from '../lib/format';
 
 type Line = { description: string; hsn: string; qty: string; unit: string; rate: string; gst_pct: string };
@@ -120,8 +122,25 @@ export default function Procurement() {
   const pos = useApi(q('pos'));
   const grns = useApi(q('grns'));
   const indents = useApi(q('indents'));
-  const [modal, setModal] = useState<string | null>(null);
+  // the form open is kept in the URL, so the quick-create menu can link straight to it
+  const [sp, setSp] = useSearchParams();
+  const modal = sp.get('new');
+  const setModal = (m: string | null) => { const n = new URLSearchParams(sp); if (m) n.set('new', m); else n.delete('new'); setSp(n, { replace: true }); };
   const [openPo, setOpenPo] = useState<number | null>(null);
+  const [poState, setPoState] = useState('all');
+  const [inState, setInState] = useState('all');
+  const poRows = useMemo(() => (pos.data || []).filter((o: any) => poState === 'all' || o.status === poState), [pos.data, poState]);
+  const inRows = useMemo(() => (indents.data || []).filter((n: any) => inState === 'all' || n.status === inState), [indents.data, inState]);
+  const poCount = countBy(pos.data, (o: any) => o.status);
+  const inCount = countBy(indents.data, (n: any) => n.status);
+  const pt = useTable(poRows, {
+    sort: { order: (o: any) => o.id, date: (o: any) => o.po_date, vendor: (o: any) => o.vendor, value: (o: any) => o.value },
+    initial: { key: 'date', dir: 'desc' },
+  });
+  const it = useTable(inRows, {
+    sort: { indent: (n: any) => n.id, raised: (n: any) => n.raised_on, needed: (n: any) => n.needed_by },
+    initial: { key: 'raised', dir: 'desc' },
+  });
   const done = () => { setModal(null); pos.reload(); grns.reload(); indents.reload(); };
   const setStatus = async (n: any, status: string) => {
     try { await api(`indents/${n.id}/status`, { body: { status } }); indents.reload(); toast(`${n.indent_id} marked ${status}`); } catch (e: any) { toast(e.message, 'bad'); }
@@ -133,11 +152,16 @@ export default function Procurement() {
       <Tabs value={tab} onChange={setTab} tabs={[
         { key: 'pos', label: 'Purchase orders', n: pos.data?.length }, { key: 'grns', label: 'Goods received', n: grns.data?.length }, { key: 'indents', label: 'Indents', n: indents.data?.length },
       ]} />
-      {tab === 'pos' && (
-        <Panel><Load s={pos}>{(rows) => rows.length ? (
+      <TabPanel k={tab}>
+      {tab === 'pos' && (<>
+        <Facets label="Order status" value={poState} onChange={setPoState} options={[
+          { key: 'all', label: 'All orders', n: pos.data?.length ?? null },
+          ...['pending', 'approved', 'closed', 'rejected'].map((k) => ({ key: k, label: k === 'pending' ? 'Waiting' : k[0].toUpperCase() + k.slice(1), n: pos.data ? poCount[k] || 0 : null })),
+        ]} />
+        <Panel><Load s={pos}>{() => poRows.length ? (<>
           <div className="tbl-wrap"><table className="tbl">
-            <thead><tr><th>Order</th><th>Date</th><th>Vendor</th><th>Subject</th><th className="num">Value with GST</th><th>Received</th><th>Status</th></tr></thead>
-            <tbody>{rows.map((o: any) => {
+            <thead><tr>{pt.th('order', 'Order')}{pt.th('date', 'Date')}{pt.th('vendor', 'Vendor')}<th>Subject</th>{pt.th('value', 'Value with GST', { num: true })}<th>Received</th><th>Status</th></tr></thead>
+            <tbody>{pt.rows.map((o: any) => {
               const ordered = o.items.reduce((a: number, i: any) => a + i.qty, 0), got = o.items.reduce((a: number, i: any) => a + i.received, 0);
               return [
                 <tr key={o.id} className="pick" onClick={() => setOpenPo(openPo === o.id ? null : o.id)}>
@@ -154,8 +178,9 @@ export default function Procurement() {
               ];
             })}</tbody>
           </table></div>
-        ) : <Empty title="No purchase orders yet"><button className="btn primary" onClick={() => setModal('po')}>Raise a purchase order</button></Empty>}</Load></Panel>
-      )}
+          {pt.pager}
+        </>) : <Empty title={pos.data?.length ? 'No orders with this status' : 'No purchase orders yet'}>{pos.data?.length ? 'Pick another status above.' : 'Raise one from an indent or straight from a quote.'}</Empty>}</Load></Panel>
+      </>)}
       {tab === 'grns' && (
         <Panel><Load s={grns}>{(rows) => rows.length ? (
           <div className="tbl-wrap"><table className="tbl">
@@ -166,21 +191,27 @@ export default function Procurement() {
                 <td className="nowrap">{g.vehicle_no}</td><td><Pill s={g.status} /></td></tr>
             ))}</tbody>
           </table></div>
-        ) : <Empty title="Nothing received yet" />}</Load></Panel>
+        ) : <Empty title="Nothing received yet">Record goods received when a delivery reaches site, against its purchase order.</Empty>}</Load></Panel>
       )}
-      {tab === 'indents' && (
-        <Panel><Load s={indents}>{(rows) => rows.length ? (
+      {tab === 'indents' && (<>
+        <Facets label="Indent status" value={inState} onChange={setInState} options={[
+          { key: 'all', label: 'All indents', n: indents.data?.length ?? null },
+          ...['open', 'ordered', 'closed'].map((k) => ({ key: k, label: k[0].toUpperCase() + k.slice(1), n: indents.data ? inCount[k] || 0 : null })),
+        ]} />
+        <Panel><Load s={indents}>{() => inRows.length ? (<>
           <div className="tbl-wrap"><table className="tbl">
-            <thead><tr><th>Indent</th><th>Raised</th><th>Needed by</th><th>Materials</th><th>Status</th><th /></tr></thead>
-            <tbody>{rows.map((n: any) => (
+            <thead><tr>{it.th('indent', 'Indent')}{it.th('raised', 'Raised')}{it.th('needed', 'Needed by')}<th>Materials</th><th>Status</th><th><span className="sr-only">Actions</span></th></tr></thead>
+            <tbody>{it.rows.map((n: any) => (
               <tr key={n.id}><td className="ref">{n.indent_id}<div className="sub">{n.project}</div></td><td className="nowrap">{date(n.raised_on)}<div className="sub">{n.requested_by}</div></td><td className="nowrap">{date(n.needed_by) || 'No date given'}</td>
                 <td>{n.items.map((i: any, k: number) => <div key={k}>{num(i.qty, 2)} {i.unit}, {i.description}</div>)}{n.note && <div className="sub">{n.note}</div>}</td>
                 <td><Pill s={n.status} /></td>
                 <td className="nowrap">{n.status === 'open' && <button className="btn quiet sm" onClick={() => setStatus(n, 'ordered')}>Mark ordered</button>}{n.status !== 'closed' && <button className="btn quiet sm" onClick={() => setStatus(n, 'closed')}>Close</button>}</td></tr>
             ))}</tbody>
           </table></div>
-        ) : <Empty title="No indents raised" />}</Load></Panel>
-      )}
+          {it.pager}
+        </>) : <Empty title={indents.data?.length ? 'No indents with this status' : 'No indents raised'}>{indents.data?.length ? 'Pick another status above.' : 'Site raises an indent when it needs material.'}</Empty>}</Load></Panel>
+      </>)}
+      </TabPanel>
       {modal === 'po' && <NewPo onClose={() => setModal(null)} onSaved={done} />}
       {modal === 'grn' && <NewGrn pos={pos.data || []} onClose={() => setModal(null)} onSaved={done} />}
       {modal === 'indent' && <NewIndent onClose={() => setModal(null)} onSaved={done} />}

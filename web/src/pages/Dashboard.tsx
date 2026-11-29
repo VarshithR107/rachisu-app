@@ -1,12 +1,14 @@
 import { Link } from 'react-router-dom';
 import { SiteDraft } from '../components/Drawings';
 import { api, useApi, useScope } from '../api';
-import { Columns, DimensionBar, Load, Panel, Strip } from '../components/ui';
+import { ActivityList, Columns, DimensionBar, Load, Panel, Strip, Tabs, useTab } from '../components/ui';
+import { activityIcon, activityTone, entityWord } from '../components/activity';
 import { date, dayMonth, daysBetween, inr, month, pct, short } from '../lib/format';
 
 export default function Dashboard() {
   const { q, meta, reloadMeta, toast } = useScope();
   const s = useApi(q('dashboard'));
+  const [range, setRange] = useTab(['6', '12'], 'months');
 
   const acknowledge = async (id: number) => {
     try { await api(`notes/${id}/acknowledge`, { method: 'POST' }); reloadMeta(); toast('Note acknowledged'); } catch (e: any) { toast(e.message, 'bad'); }
@@ -29,10 +31,12 @@ export default function Dashboard() {
             ))}
 
             <Strip items={[
-              { k: `Spent in ${month(d.month)}`, v: short(d.this_month), n: change == null ? 'No spend last month' : `${change >= 0 ? 'Up' : 'Down'} ${Math.abs(change)}% on last month so far` },
+              { k: `Spent in ${month(d.month)}`, v: short(d.this_month),
+                trend: change == null ? undefined : { dir: change > 0 ? 'up' : change < 0 ? 'down' : 'flat', text: `${Math.abs(change)}%` },
+                n: change == null ? 'No spend last month' : 'on last month so far' },
               { k: 'Owed to vendors', v: short(d.payable), tone: d.payable > 0 ? 'due' : 'ok', n: <Link to="/payments?new=1">Pay a vendor</Link> },
               { k: 'Labour approved, not paid', v: short(d.labour_due), tone: d.labour_due > 0 ? 'due' : 'ok', n: <Link to="/attendance?tab=weekly">Weekly payment</Link> },
-              { k: 'Waiting for your approval', v: d.pending.all, n: d.pending.all ? <Link to="/approvals">{short(d.pending_value)}, oldest from {dayMonth(d.oldest_pending)}</Link> : 'Nothing waiting' },
+              { k: 'Waiting for your approval', v: d.pending.all, tone: d.pending.all ? 'wait' : undefined, n: d.pending.all ? <Link to="/approvals">{short(d.pending_value)}, oldest from {dayMonth(d.oldest_pending)}</Link> : 'Nothing waiting' },
               { k: 'Workers on site, last 7 days', v: d.headcount, n: <Link to="/attendance">Mark attendance</Link> },
             ]} />
 
@@ -64,9 +68,10 @@ export default function Dashboard() {
             </div>
 
             <div className="grid2 wide-left">
-              <Panel title="Spend by month" note="Approved bills and labour">
+              <Panel title="Spend by month" note="Approved bills and labour"
+                actions={<Tabs value={range} onChange={setRange} tabs={[{ key: '6', label: '6 months' }, { key: '12', label: '12 months' }]} />}>
                 <Columns
-                  data={d.series.map((m: any) => ({ key: m.month, values: [m.bills, m.labour] }))}
+                  data={d.series.slice(-Number(range)).map((m: any) => ({ key: m.month, values: [m.bills, m.labour] }))}
                   series={[{ name: 'Bills', color: 'var(--s1)' }, { name: 'Labour', color: 'var(--s2)' }]}
                 />
               </Panel>
@@ -95,18 +100,16 @@ export default function Dashboard() {
                 <Columns data={d.attendance_days.map((a: any) => ({ key: a.d, values: [a.c] }))} series={[{ name: 'Workers', color: 'var(--s1)' }]} labelOf={(k) => String(Number(k.slice(8)))} />
               </Panel>
               <Panel title="Latest activity" actions={<Link className="btn quiet sm" to="/audit">Audit trail</Link>}>
-                <div className="tbl-wrap free">
-                  <table className="tbl">
-                    <tbody>
-                      {d.activity.map((a: any) => (
-                        <tr key={a.id}>
-                          <td className="nowrap sub">{dayMonth(a.at)}</td>
-                          <td>{a.actor} {a.action} {a.entity} <strong>{a.entity_ref}</strong><div className="sub">{a.detail}</div></td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                {d.activity.length ? (
+                  <ActivityList items={d.activity.map((a: any) => {
+                    const I = activityIcon(a.entity);
+                    return {
+                      key: String(a.id), icon: <I />, tone: activityTone(a.action),
+                      title: <>{a.actor} {a.action} {entityWord(a.entity)} <strong>{a.entity_ref}</strong>{a.detail ? <span className="muted">, {a.detail}</span> : null}</>,
+                      meta: <time dateTime={a.at}>{dayMonth(a.at)}, {String(a.at).slice(11, 16)}</time>,
+                    };
+                  })} />
+                ) : <div className="empty">Nothing recorded yet.</div>}
               </Panel>
             </div>
           </div>

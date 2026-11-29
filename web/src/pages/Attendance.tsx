@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { api, useApi, useScope } from '../api';
-import { Empty, Field, Load, Modal, Page, Panel, Pill, Strip, Tabs, useForm, useTab } from '../components/ui';
+import { Empty, Field, Load, Modal, Page, Panel, Pill, Strip, TabPanel, Tabs, useForm, useTab } from '../components/ui';
 import { acct, date, dayMonth, inr, month, num, short, todayIso } from '../lib/format';
+import { countBy, Facets, useTable } from '../components/table';
 
 function Daily({ projectId }: { projectId: number }) {
   const { toast, reloadMeta } = useScope();
@@ -172,6 +173,13 @@ export function Workers() {
   const { meta, toast } = useScope();
   const s = useApi('workers');
   const [adding, setAdding] = useState(false);
+  const [show, setShow] = useState('active');
+  const on = (w: any) => (w.active ? 'active' : 'inactive');
+  const counts = countBy(s.data, on);
+  const wt = useTable((s.data || []).filter((w: any) => show === 'all' || on(w) === show), {
+    sort: { worker: (w: any) => w.name, team: (w: any) => w.team, trade: (w: any) => w.trade, rate: (w: any) => w.daily_rate, seen: (w: any) => w.last_seen },
+    initial: { key: 'worker', dir: 'asc' },
+  });
   const teams = meta.vendors.filter((v: any) => v.kind === 'contractor');
   const f = useForm({ name: '', trade: 'Helper', vendor_id: teams[0]?.id || '', daily_rate: '', phone: '', pf_no: '', esi_no: '' });
   const save = () => f.run(async () => { const r = await api('workers', { body: f.v }); toast(`${r.code} added`); setAdding(false); s.reload(); });
@@ -180,16 +188,20 @@ export function Workers() {
   };
   return (
     <Panel title="Workers" actions={<button className="btn primary sm" onClick={() => setAdding(true)}><Plus aria-hidden />Add a worker</button>}>
-      <Load s={s}>{(rows) => (
+      <Load s={s}>{(rows) => (<>
+        <Facets label="Which workers" value={show} onChange={setShow} options={[
+          { key: 'active', label: 'On the rolls', n: counts.active || 0 }, { key: 'inactive', label: 'Deactivated', n: counts.inactive || 0 }, { key: 'all', label: 'Everyone', n: rows.length },
+        ]} />
         <div className="tbl-wrap"><table className="tbl">
-          <thead><tr><th>Worker</th><th>Team</th><th>Trade</th><th className="num">Daily rate</th><th>PF number</th><th>ESI number</th><th>Last on site</th><th /></tr></thead>
-          <tbody>{rows.map((w: any) => (
+          <thead><tr>{wt.th('worker', 'Worker')}{wt.th('team', 'Team')}{wt.th('trade', 'Trade')}{wt.th('rate', 'Daily rate', { num: true })}<th>PF number</th><th>ESI number</th>{wt.th('seen', 'Last on site', { className: 'nowrap' })}<th><span className="sr-only">Change</span></th></tr></thead>
+          <tbody>{wt.rows.map((w: any) => (
             <tr key={w.id} style={w.active ? undefined : { opacity: 0.55 }}><td>{w.name} <span className="sub">{w.code}</span></td><td>{w.team}</td><td>{w.trade}</td><td className="num">{inr(w.daily_rate)}</td>
               <td>{w.pf_no || <span className="due">Missing</span>}</td><td>{w.esi_no || <span className="due">Missing</span>}</td><td className="nowrap">{date(w.last_seen) || 'Never'}</td>
               <td><button className="btn quiet sm" onClick={() => toggle(w)}>{w.active ? 'Deactivate' : 'Reactivate'}</button></td></tr>
           ))}</tbody>
         </table></div>
-      )}</Load>
+        {wt.pager}
+      </>)}</Load>
       {adding && (
         <Modal title="Add a worker" onClose={() => setAdding(false)} footer={<><button className="btn" onClick={() => setAdding(false)}>Cancel</button><button className="btn primary" disabled={f.busy} onClick={save}>Add worker</button></>}>
           {f.error && <div className="err">{f.error}</div>}
@@ -197,7 +209,7 @@ export function Workers() {
             <Field label="Name"><input value={f.v.name} onChange={f.set('name')} /></Field>
             <Field label="Labour team"><select value={f.v.vendor_id} onChange={f.set('vendor_id')}>{teams.map((t: any) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></Field>
             <Field label="Trade"><select value={f.v.trade} onChange={f.set('trade')}>{['Helper', 'Mason', 'Bar bender', 'Carpenter', 'Electrician', 'Plumber', 'Painter', 'Operator', 'Supervisor'].map((t) => <option key={t}>{t}</option>)}</select></Field>
-            <Field label="Daily rate (₹)"><input inputMode="numeric" value={f.v.daily_rate} onChange={f.set('daily_rate')} /></Field>
+            <Field label="Daily rate" suffix="₹"><input inputMode="numeric" value={f.v.daily_rate} onChange={f.set('daily_rate')} /></Field>
             <Field label="Phone"><input inputMode="tel" value={f.v.phone} onChange={f.set('phone')} /></Field>
             <Field label="PF number"><input value={f.v.pf_no} onChange={f.set('pf_no')} /></Field>
             <Field label="ESI number"><input value={f.v.esi_no} onChange={f.set('esi_no')} /></Field>
@@ -217,11 +229,13 @@ export default function Attendance() {
       <Tabs value={tab} onChange={setTab} tabs={[
         { key: 'daily', label: 'Daily' }, { key: 'weekly', label: 'Weekly payment' }, { key: 'history', label: 'Submissions' }, { key: 'payroll', label: 'Payroll' }, { key: 'workers', label: 'Workers' },
       ]} />
+<TabPanel k={tab}>
       {tab === 'daily' && (pid ? <Daily projectId={pid} /> : <Panel><Empty title="Choose a project first">Attendance is marked for one project at a time. Pick it in the bar at the top.</Empty></Panel>)}
       {tab === 'weekly' && <Weekly />}
       {tab === 'history' && <History />}
       {tab === 'payroll' && <Payroll />}
       {tab === 'workers' && <Workers />}
+</TabPanel>
     </Page>
   );
 }

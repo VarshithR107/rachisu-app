@@ -1,7 +1,9 @@
+import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import { useApi, useScope } from '../api';
 import { Empty, Load, Page, Panel, Strip } from '../components/ui';
+import { countBy, Facets, useTable } from '../components/table';
 import { date, inr, pct, short } from '../lib/format';
 
 function VendorLedger({ id, back }: { id: string; back: () => void }) {
@@ -39,6 +41,14 @@ export default function Ledger() {
   const [sp, setSp] = useSearchParams();
   const vendor = sp.get('vendor');
   const s = useApi(vendor ? null : q('ledger'));
+  const [state, setState] = useState('all');
+  const stateOf = (v: any) => (v.balance > 0.5 ? 'owed' : v.balance < -0.5 ? 'advance' : 'settled');
+  const list = useMemo(() => (s.data?.vendors || []).filter((v: any) => state === 'all' || stateOf(v) === state), [s.data, state]);
+  const counts = countBy(s.data?.vendors, stateOf);
+  const t = useTable(list, {
+    sort: { vendor: (v: any) => v.name, kind: (v: any) => v.kind, bills: (v: any) => v.bills, billed: (v: any) => v.billed, paid: (v: any) => v.paid, balance: (v: any) => v.balance },
+    initial: { key: 'balance', dir: 'desc' },
+  });
   if (vendor) return <VendorLedger id={vendor} back={() => setSp({})} />;
   return (
     <Page title="Ledger" sub="What each vendor has billed, what has been paid, and what is left. Choose a vendor to see the full statement.">
@@ -55,22 +65,29 @@ export default function Ledger() {
                 { k: 'Labour', v: short(d.labour) },
                 { k: 'Owed to vendors', v: short(owed), tone: owed > 0.5 ? 'due' : 'ok' },
               ]} />
+              <Facets label="Vendor balance" value={state} onChange={setState} options={[
+                { key: 'all', label: 'All vendors', n: d.vendors.length },
+                { key: 'owed', label: 'Still owed', n: counts.owed || 0 },
+                { key: 'settled', label: 'Settled', n: counts.settled || 0 },
+                { key: 'advance', label: 'Holding an advance', n: counts.advance || 0 },
+              ]} />
               <Panel>
-                {d.vendors.length ? (
+                {list.length ? (<>
                   <div className="tbl-wrap">
                     <table className="tbl">
-                      <thead><tr><th>Vendor</th><th>Kind</th><th className="num">Bills</th><th className="num">Billed</th><th className="num">Paid</th><th className="num">Balance</th></tr></thead>
-                      <tbody>{d.vendors.map((v: any) => (
+                      <thead><tr>{t.th('vendor', 'Vendor')}{t.th('kind', 'Kind')}{t.th('bills', 'Bills', { num: true })}{t.th('billed', 'Billed', { num: true })}{t.th('paid', 'Paid', { num: true })}{t.th('balance', 'Balance', { num: true })}</tr></thead>
+                      <tbody>{t.rows.map((v: any) => (
                         <tr key={v.id} className="pick" onClick={() => setSp({ vendor: String(v.id) })}>
                           <td><a href={`/ledger?vendor=${v.id}`} onClick={(e) => { e.preventDefault(); }}>{v.name}</a></td>
                           <td>{v.kind}</td><td className="num">{v.bills}</td><td className="num">{inr(v.billed)}</td><td className="num">{inr(v.paid)}</td>
                           <td className={`num ${v.balance > 0.5 ? 'due' : ''}`}>{v.balance > 0.5 ? inr(v.balance) : v.balance < -0.5 ? `${inr(-v.balance)} advance` : 'Settled'}</td>
                         </tr>
                       ))}</tbody>
-                      <tfoot><tr><td colSpan={3}>Total</td><td className="num">{inr(d.vendors.reduce((a: number, v: any) => a + v.billed, 0))}</td><td className="num">{inr(d.vendors.reduce((a: number, v: any) => a + v.paid, 0))}</td><td className="num">{inr(owed)}</td></tr></tfoot>
+                      <tfoot><tr><td colSpan={3}>Total</td><td className="num">{inr(list.reduce((a: number, v: any) => a + v.billed, 0))}</td><td className="num">{inr(list.reduce((a: number, v: any) => a + v.paid, 0))}</td><td className="num">{inr(list.reduce((a: number, v: any) => a + Math.max(0, v.balance), 0))}</td></tr></tfoot>
                     </table>
                   </div>
-                ) : <Empty title="No vendor has billed yet" />}
+                  {t.pager}
+                </>) : <Empty title={d.vendors.length ? 'No vendor in this group' : 'No vendor has billed yet'}>{d.vendors.length ? 'Pick another chip above.' : 'Vendors appear here once their first bill is entered.'}</Empty>}
               </Panel>
             </>
           );

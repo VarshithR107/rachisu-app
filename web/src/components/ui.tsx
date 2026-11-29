@@ -1,6 +1,7 @@
-import { ReactNode, useEffect, useRef, useState } from 'react';
+import { KeyboardEvent as ReactKeyboardEvent, ReactNode, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { X } from 'lucide-react';
+import { X, ArrowUpRight, ArrowDownRight, Minus } from 'lucide-react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { short, pct, monthShort } from '../lib/format';
 import { EmptyArt } from './Drawings';
 
@@ -52,17 +53,72 @@ export function Skeleton() {
   );
 }
 
-export function Strip({ items }: { items: { k: string; v: ReactNode; n?: ReactNode; tone?: 'due' | 'ok' }[] }) {
+export type Stat = {
+  k: string; v: ReactNode; n?: ReactNode; tone?: 'due' | 'ok' | 'wait';
+  /** a change against a previous period; `good` says whether this direction is welcome */
+  trend?: { dir: 'up' | 'down' | 'flat'; text: string; good?: boolean };
+};
+
+/** The figures that open a screen, each on its own card with a tone rule and an optional trend. */
+export function Strip({ items }: { items: Stat[] }) {
   return (
-    <div className="strip">
-      {items.map((i) => (
-        <div key={i.k}>
-          <div className="k">{i.k}</div>
-          <div className={`v ${i.tone || ''}`}>{i.v}</div>
-          {i.n && <div className="n">{i.n}</div>}
-        </div>
-      ))}
+    <div className="stats">
+      {items.map((i) => {
+        const T = i.trend?.dir === 'up' ? ArrowUpRight : i.trend?.dir === 'down' ? ArrowDownRight : Minus;
+        return (
+          <div key={i.k} className={`stat ${i.tone || ''}`}>
+            <div className="k">{i.k}</div>
+            <div className="v">{typeof i.v === 'string' || typeof i.v === 'number' ? <Ticker value={i.v} /> : i.v}</div>
+            {(i.n || i.trend) && (
+              <div className="n">
+                {i.trend && (
+                  <span className={`trend ${i.trend.good == null ? '' : i.trend.good ? 'good' : 'bad'}`}>
+                    <T aria-hidden />
+                    {i.trend.text}
+                  </span>
+                )}
+                {i.n}
+              </div>
+            )}
+          </div>
+        );
+      })}
     </div>
+  );
+}
+
+/**
+ * Counts a figure up from zero the first time it shows, keeping the text around it ("₹40.73 Cr").
+ * Under reduced motion, or for anything that is not a plain figure, it simply prints the value.
+ */
+export function Ticker({ value }: { value: string | number }) {
+  const text = String(value);
+  const m = text.match(/^(\D*?)(\d[\d,]*)(\.\d+)?(\D*)$/);
+  const reduce = useReducedMotion();
+  const [f, setF] = useState(reduce || !m ? 1 : 0);
+  useEffect(() => {
+    if (reduce || !m) { setF(1); return; }
+    let raf = 0;
+    const t0 = performance.now();
+    const step = (t: number) => {
+      const x = Math.min(1, (t - t0) / 700);
+      setF(1 - Math.pow(1 - x, 3));
+      if (x < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [text, reduce]);
+  if (!m || f >= 1) return <>{text}</>;
+  const [, pre, int, dec = '', post] = m;
+  const whole = Number(int.replace(/,/g, '') + dec);
+  const [a, b] = (whole * f).toFixed(dec ? dec.length - 1 : 0).split('.');
+  const grouped = int.includes(',') ? Number(a).toLocaleString('en-IN') : a;
+  return (
+    <>
+      <span className="sr-only">{text}</span>
+      <span aria-hidden>{pre}{grouped}{b != null ? '.' + b : ''}{post}</span>
+    </>
   );
 }
 
@@ -95,16 +151,77 @@ export function useTab(tabs: string[], param = 'tab'): [string, (t: string) => v
   const tab = cur && tabs.includes(cur) ? cur : tabs[0];
   return [tab, (t) => { const n = new URLSearchParams(sp); n.set(param, t); setSp(n, { replace: true }); }];
 }
+let tabsSeq = 0;
 export function Tabs({ tabs, value, onChange }: { tabs: { key: string; label: string; n?: number | null }[]; value: string; onChange: (k: string) => void }) {
+  const reduce = useReducedMotion();
+  const ref = useRef<HTMLDivElement>(null);
+  // each tab row slides its own marker, so two rows on one page never share one
+  const [id] = useState(() => `tabs-${++tabsSeq}`);
+  // arrow keys move between tabs, as the tab pattern expects
+  const onKey = (e: ReactKeyboardEvent) => {
+    const i = tabs.findIndex((t) => t.key === value);
+    const j = e.key === 'ArrowRight' ? (i + 1) % tabs.length : e.key === 'ArrowLeft' ? (i - 1 + tabs.length) % tabs.length : e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : -1;
+    if (j < 0) return;
+    e.preventDefault();
+    onChange(tabs[j].key);
+    ref.current?.querySelectorAll<HTMLButtonElement>('[role=tab]')[j]?.focus();
+  };
   return (
-    <div className="tabs" role="tablist">
-      {tabs.map((t) => (
-        <button key={t.key} role="tab" aria-selected={value === t.key} onClick={() => onChange(t.key)}>
-          {t.label}
-          {t.n ? <span className="n">{t.n}</span> : null}
-        </button>
-      ))}
+    <div className="tabs" role="tablist" ref={ref} onKeyDown={onKey}>
+      {tabs.map((t) => {
+        const on = value === t.key;
+        return (
+          <button key={t.key} type="button" role="tab" aria-selected={on} tabIndex={on ? 0 : -1} onClick={() => onChange(t.key)}>
+            {on && (reduce ? <span className="tab-ind" /> : <motion.span layoutId={id} className="tab-ind" transition={{ type: 'spring', bounce: 0.15, duration: 0.35 }} />)}
+            <span className="tab-l">{t.label}</span>
+            {t.n ? <span className="n">{t.n}</span> : null}
+          </button>
+        );
+      })}
     </div>
+  );
+}
+
+/** The content under a set of tabs: the outgoing view fades away as the new one comes in. */
+export function TabPanel({ k, children }: { k: string; children: ReactNode }) {
+  const reduce = useReducedMotion();
+  if (reduce) return <div role="tabpanel">{children}</div>;
+  return (
+    <AnimatePresence mode="wait" initial={false}>
+      <motion.div key={k} role="tabpanel" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={{ duration: 0.16, ease: [0.2, 0.7, 0.2, 1] }}>
+        {children}
+      </motion.div>
+    </AnimatePresence>
+  );
+}
+
+/** Dated groups down a line; groups marked done fill the line, so it reads as progress up to today. */
+export function Timeline({ groups }: { groups: { key: string; label: ReactNode; sub?: ReactNode; done?: boolean; items: ReactNode }[] }) {
+  return (
+    <ol className="tl">
+      {groups.map((g) => (
+        <li key={g.key} className={`tl-g ${g.done ? 'done' : ''}`}>
+          <div className="tl-when"><b>{g.label}</b>{g.sub && <span>{g.sub}</span>}</div>
+          <div className="tl-body">{g.items}</div>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/** A short feed of recent events; entries settle in one after another. */
+export function ActivityList({ items }: { items: { key: string; icon: ReactNode; tone?: string; title: ReactNode; meta: ReactNode }[] }) {
+  const reduce = useReducedMotion();
+  return (
+    <ul className="feed">
+      {items.map((it, i) => (
+        <motion.li key={it.key} initial={reduce ? false : { opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: reduce ? 0 : i * 0.05, duration: 0.25 }}>
+          <span className={`feed-ic ${it.tone || ''}`} aria-hidden>{it.icon}</span>
+          <div className="feed-t">{it.title}</div>
+          <div className="feed-m">{it.meta}</div>
+        </motion.li>
+      ))}
+    </ul>
   );
 }
 
@@ -132,11 +249,11 @@ export function Modal({ title, onClose, children, footer, wide }: { title: strin
   );
 }
 
-export function Field({ label, hint, full, children }: { label: string; hint?: string; full?: boolean; children: ReactNode }) {
+export function Field({ label, hint, full, suffix, children }: { label: string; hint?: string; full?: boolean; suffix?: string; children: ReactNode }) {
   return (
     <label className={`field ${full ? 'full' : ''}`}>
       {label}
-      {children}
+      {suffix ? <span className="affix">{children}<span className="affix-s" aria-hidden>{suffix}</span></span> : children}
       {hint && <span className="hint">{hint}</span>}
     </label>
   );

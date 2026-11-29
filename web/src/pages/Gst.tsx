@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { Upload } from 'lucide-react';
 import { api, useApi, useScope } from '../api';
-import { Empty, Field, Load, Modal, Page, Panel, Pill, Strip, Tabs, useTab } from '../components/ui';
+import { Empty, Field, Load, Modal, Page, Panel, Pill, Strip, TabPanel, Tabs, useTab } from '../components/ui';
 import { date, inr, month, pct, short } from '../lib/format';
 
 const BUCKETS: Record<string, { label: string; what: string; pill: string }> = {
@@ -90,6 +90,7 @@ export default function Gst() {
                 ...['chase', 'load', 'add', 'matched'].map((k) => ({ key: k, label: BUCKETS[k].label, n: d[k].count })),
                 { key: 'months', label: 'By month' },
               ]} />
+<TabPanel k={tab}>
               {tab !== 'months' ? <Bucket key={tab} name={tab} b={d[tab]} /> : (
                 <Panel title="Month by month" note="A month can be reconciled only after its 2B is loaded">
                   <div className="tbl-wrap"><table className="tbl">
@@ -105,6 +106,7 @@ export default function Gst() {
                   </table></div>
                 </Panel>
               )}
+</TabPanel>
               {loading2b && <Load2b gstins={d.gstins} onClose={() => setLoading2b(false)} onDone={() => { setLoading2b(false); s.reload(); }} />}
             </>
           );

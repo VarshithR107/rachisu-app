@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { Plus, Download } from 'lucide-react';
 import { api, useApi, useScope } from '../api';
 import { downloadCsv, Empty, Field, Load, Modal, Page, Panel, Pill, Strip, useForm } from '../components/ui';
+import { countBy, Facets, useTable } from '../components/table';
 import { date, inr, num, short, todayIso } from '../lib/format';
 
 const TYPES = ['MATERIAL', 'SERVICE', 'NON-BILLABLE'];
@@ -38,9 +39,9 @@ function NewBill({ onClose, onSaved }: { onClose: () => void; onSaved: () => voi
         <Field label="Material or service"><select value={f.v.hsn} onChange={(e) => pickHsn(e.target.value)}><option value="">Choose from the HSN list</option>{meta.hsn.map((h: any) => <option key={h.code} value={h.code}>{h.description} ({h.code})</option>)}</select></Field>
         <Field label="Description" full><input value={f.v.description} onChange={f.set('description')} /></Field>
         <Field label="Quantity"><input inputMode="decimal" value={f.v.qty} onChange={f.set('qty')} /></Field>
-        <Field label="Unit"><input value={f.v.unit} onChange={f.set('unit')} /></Field>
-        <Field label="Rate before GST (₹)"><input inputMode="decimal" value={f.v.rate} onChange={f.set('rate')} /></Field>
-        <Field label="GST %"><select value={f.v.gst_pct} onChange={f.set('gst_pct')}>{['0', '5', '12', '18', '28'].map((g) => <option key={g}>{g}</option>)}</select></Field>
+        <Field label="Unit" hint="Bag, cum, kg, nos"><input value={f.v.unit} onChange={f.set('unit')} /></Field>
+        <Field label="Rate before GST" suffix="₹"><input inputMode="decimal" value={f.v.rate} onChange={f.set('rate')} /></Field>
+        <Field label="GST" suffix="%"><select value={f.v.gst_pct} onChange={f.set('gst_pct')}>{['0', '5', '12', '18', '28'].map((g) => <option key={g}>{g}</option>)}</select></Field>
       </div>
     </Modal>
   );
@@ -49,7 +50,9 @@ function NewBill({ onClose, onSaved }: { onClose: () => void; onSaved: () => voi
 export default function Expenses() {
   const { q, meta } = useScope();
   const [sp, setSp] = useSearchParams();
-  const [filt, setFilt] = useState({ q: '', vendor: '', type: 'all', status: 'all', pay: 'all', from: '', to: '' });
+  const [filt, setFilt] = useState({ q: '', vendor: '', type: 'all', pay: 'all', from: '', to: '' });
+  // status is filtered here rather than on the server, so each chip can show how many bills it holds
+  const [status, setStatus] = useState('all');
   const [search, setSearch] = useState('');
   const [group, setGroup] = useState(false);
   const adding = sp.get('new') === '1';
@@ -59,15 +62,28 @@ export default function Expenses() {
   const set = (k: string) => (e: any) => setFilt((f) => ({ ...f, [k]: e.target.value }));
   const close = () => { sp.delete('new'); setSp(sp, { replace: true }); };
 
+  const rows = useMemo(() => (s.data?.rows || []).filter((e: any) => status === 'all' || e.status === status), [s.data, status]);
+  const counts = countBy(s.data?.rows, (e: any) => e.status);
+  const t = useTable(rows, {
+    sort: { entry: (e: any) => e.id, date: (e: any) => e.bill_date, vendor: (e: any) => e.vendor, taxable: (e: any) => e.taxable, total: (e: any) => e.total, balance: (e: any) => (e.status === 'approved' ? e.balance : null) },
+    initial: { key: 'date', dir: 'desc' },
+  });
+  const totals = useMemo(() => ({
+    bills: rows.length,
+    amount: rows.reduce((a: number, e: any) => a + (e.status !== 'rejected' ? e.total : 0), 0),
+    outstanding: rows.reduce((a: number, e: any) => a + (e.status === 'approved' ? Math.max(0, e.balance) : 0), 0),
+    pending: rows.filter((e: any) => e.status === 'pending').length,
+  }), [rows]);
+
   const groups = useMemo(() => {
-    if (!s.data || !group) return null;
+    if (!group) return null;
     const m: Record<string, any> = {};
-    for (const e of s.data.rows) {
+    for (const e of t.all) {
       const g = (m[e.vendor] ||= { vendor: e.vendor, rows: [], total: 0, balance: 0 });
       g.rows.push(e); if (e.status !== 'rejected') g.total += e.total; g.balance += e.balance;
     }
     return Object.values(m).sort((a: any, b: any) => b.total - a.total);
-  }, [s.data, group]);
+  }, [t.all, group]);
 
   const Row = (e: any) => (
     <tr key={e.id}>
@@ -87,42 +103,50 @@ export default function Expenses() {
   return (
     <Page title="Expenses" sub="Every vendor bill. A bill counts towards cost and becomes payable once it is approved."
       actions={<>
-        <button className="btn" disabled={!s.data?.rows.length} onClick={() => downloadCsv('expenses', ['Entry', 'Date', 'Vendor', 'Invoice', 'Description', 'Qty', 'Unit', 'Taxable', 'GST', 'Total', 'Balance', 'Status'],
-          s.data.rows.map((e: any) => [e.entry_id, e.bill_date, e.vendor, e.invoice_no, e.description, e.qty, e.unit, e.taxable, e.gst_amount, e.total, e.balance, e.status]))}><Download aria-hidden />Download CSV</button>
+        <button className="btn" disabled={!rows.length} onClick={() => downloadCsv('expenses', ['Entry', 'Date', 'Vendor', 'Invoice', 'Description', 'Qty', 'Unit', 'Taxable', 'GST', 'Total', 'Balance', 'Status'],
+          t.all.map((e: any) => [e.entry_id, e.bill_date, e.vendor, e.invoice_no, e.description, e.qty, e.unit, e.taxable, e.gst_amount, e.total, e.balance, e.status]))}><Download aria-hidden />Download CSV</button>
         <button className="btn primary" onClick={() => setSp({ new: '1' })}><Plus aria-hidden />Enter a bill</button>
       </>}>
       {s.data && (
         <Strip items={[
-          { k: 'Bills shown', v: num(s.data.totals.bills) },
-          { k: 'Value, excluding rejected', v: short(s.data.totals.amount) },
-          { k: 'Still to pay', v: short(s.data.totals.outstanding), tone: s.data.totals.outstanding > 0 ? 'due' : 'ok' },
-          { k: 'Waiting for approval', v: s.data.totals.pending },
+          { k: 'Bills shown', v: num(totals.bills) },
+          { k: 'Value, excluding rejected', v: short(totals.amount) },
+          { k: 'Still to pay', v: short(totals.outstanding), tone: totals.outstanding > 0 ? 'due' : 'ok' },
+          { k: 'Waiting for approval', v: totals.pending, tone: totals.pending ? 'wait' : undefined },
         ]} />
       )}
       <div className="filters">
         <input className="grow" type="search" placeholder="Search vendor, entry, invoice or material" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search bills" />
         <select value={filt.vendor} onChange={set('vendor')} aria-label="Vendor"><option value="">All vendors</option>{meta.vendors.filter((v: any) => v.kind !== 'contractor').map((v: any) => <option key={v.id} value={v.id}>{v.name}</option>)}</select>
         <select value={filt.type} onChange={set('type')} aria-label="Type"><option value="all">All types</option>{TYPES.map((t) => <option key={t} value={t}>{typeLabel(t)}</option>)}</select>
-        <select value={filt.status} onChange={set('status')} aria-label="Status"><option value="all">Any status</option><option value="approved">Approved</option><option value="pending">Waiting</option><option value="rejected">Rejected</option></select>
         <select value={filt.pay} onChange={set('pay')} aria-label="Payment"><option value="all">Paid and unpaid</option><option value="unpaid">Unpaid only</option><option value="paid">Paid only</option></select>
         <label>From <input type="date" value={filt.from} onChange={set('from')} /></label>
         <label>To <input type="date" value={filt.to} onChange={set('to')} /></label>
         <label><input type="checkbox" checked={group} onChange={(e) => setGroup(e.target.checked)} /> Group by vendor</label>
       </div>
+      <Facets label="Bill status" value={status} onChange={setStatus} options={[
+        { key: 'all', label: 'All bills', n: s.data?.rows.length ?? null },
+        { key: 'pending', label: 'Waiting', n: s.data ? counts.pending || 0 : null },
+        { key: 'approved', label: 'Approved', n: s.data ? counts.approved || 0 : null },
+        { key: 'rejected', label: 'Rejected', n: s.data ? counts.rejected || 0 : null },
+      ]} />
       <Panel>
         <Load s={s}>
-          {(d) => d.rows.length ? (
+          {() => rows.length ? (
+            <>
             <div className="tbl-wrap">
               <table className="tbl">
-                <thead><tr><th>Entry</th><th>Bill date</th>{!group && <th>Vendor</th>}<th>Description</th><th className="num">Quantity</th><th className="num">Taxable</th><th className="num">GST</th><th className="num">Total</th><th className="num">Balance</th><th>Status</th></tr></thead>
+                <thead><tr>{t.th('entry', 'Entry')}{t.th('date', 'Bill date')}{!group && t.th('vendor', 'Vendor')}<th>Description</th><th className="num">Quantity</th>{t.th('taxable', 'Taxable', { num: true })}<th className="num">GST</th>{t.th('total', 'Total', { num: true })}{t.th('balance', 'Balance', { num: true })}<th>Status</th></tr></thead>
                 <tbody>
                   {groups ? groups.map((g: any) => [
                     <tr className="grp" key={g.vendor}><td colSpan={6}>{g.vendor} <span className="sub">{g.rows.length} bills</span></td><td className="num">{inr(g.total)}</td><td className="num due">{g.balance > 0.5 ? inr(g.balance) : ''}</td><td /></tr>,
                     ...g.rows.map(Row),
-                  ]) : d.rows.map(Row)}
+                  ]) : t.rows.map(Row)}
                 </tbody>
               </table>
             </div>
+            {!group && t.pager}
+            </>
           ) : <Empty title="No bills match these filters">Clear a filter, or enter a new bill.</Empty>}
         </Load>
       </Panel>

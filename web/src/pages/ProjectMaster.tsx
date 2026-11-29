@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api, useApi, useScope } from '../api';
-import { DimensionBar, Empty, Load, Page, Panel, Pill, Strip, Tabs, useTab } from '../components/ui';
+import { DimensionBar, Empty, Load, Page, Panel, Pill, Strip, TabPanel, Tabs, Timeline, useTab } from '../components/ui';
 import { date, daysBetween, inr, num, pct, short, words } from '../lib/format';
 
 export function Facts({ fields }: { fields: any[] }) {
@@ -99,6 +99,7 @@ export default function ProjectMaster() {
               { key: 'clauses', label: 'Clauses', n: t?.clauses.length }, { key: 'drawings', label: 'Drawings', n: t?.sheets.length },
               { key: 'bom', label: 'Materials bought', n: d.bom.length }, { key: 'bills', label: 'Running bills', n: d.ra_bills.length },
             ]} />
+<TabPanel k={tab}>
 
             {tab === 'overview' && (
               <>
@@ -197,17 +198,23 @@ export default function ProjectMaster() {
 
             {tab === 'bills' && (
               <Panel title="Running account bills" note={`${short(p.certified)} certified, ${short(received)} received`}>
-                <div className="tbl-wrap">
-                  <table className="tbl">
-                    <thead><tr><th>Bill</th><th>Date</th><th className="num">Gross</th><th className="num">Deductions</th><th className="num">Net</th><th>Received</th></tr></thead>
-                    <tbody>{d.ra_bills.map((r: any) => (
-                      <tr key={r.id}><td className="ref">{r.ra_no}</td><td className="nowrap">{date(r.bill_date)}</td><td className="num">{inr(r.gross)}</td><td className="num">{inr(r.deductions)}</td><td className="num">{inr(r.net)}</td>
-                        <td>{r.received_date ? date(r.received_date) : <Pill s="pending" label="Not yet received" />}</td></tr>
-                    ))}</tbody>
-                  </table>
-                </div>
+                {d.ra_bills.length ? (
+                  <Timeline groups={[...d.ra_bills].sort((x: any, y: any) => String(x.bill_date).localeCompare(String(y.bill_date))).map((r: any) => ({
+                    key: String(r.id), label: `RA ${r.ra_no}`.replace(/^RA RA/i, 'RA'), sub: date(r.bill_date), done: Boolean(r.received_date),
+                    items: (
+                      <div className="tl-item">
+                        <div className="tl-row">
+                          <b>Net {inr(r.net)}</b>
+                          <span className="sub">Gross {inr(r.gross)}, less {inr(r.deductions)} deductions</span>
+                          <span className="num">{r.received_date ? <Pill s="received" label={`Received ${date(r.received_date)}`} /> : <Pill s="pending" label="Not yet received" />}</span>
+                        </div>
+                      </div>
+                    ),
+                  }))} />
+                ) : <Empty title="No running bills yet">Running account bills appear here once the first one is certified.</Empty>}
               </Panel>
             )}
+</TabPanel>
           </Page>
         );
       }}

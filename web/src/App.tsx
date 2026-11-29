@@ -1,10 +1,11 @@
-import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
-import { NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { NavLink, Route, Routes, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard, CheckSquare, Building2, FileText, Receipt, Banknote, BookOpen, Percent, Landmark, ShoppingCart, Boxes, Users,
-  Gavel, FileSearch, Radio, BarChart3, History, Settings, Sun, Moon, Menu, Search, ChevronRight, Info, LogOut,
+  Gavel, FileSearch, Radio, BarChart3, History, Settings, Sun, Moon, Menu, Search, ChevronRight, Info, LogOut, PanelLeftClose, PanelLeftOpen,
 } from 'lucide-react';
 import { api, ScopeContext, useApi, User } from './api';
+import { CommandPalette, Dest, NewMenu } from './components/Command';
 import SignIn from './pages/SignIn';
 import Dashboard from './pages/Dashboard';
 import Projects from './pages/Projects';
@@ -60,10 +61,35 @@ function Office({ user, signOut }: { user: User; signOut: () => void }) {
   const [railOpen, setRailOpen] = useState(false);
   const [theme, setTheme] = useState<string>(() => document.documentElement.dataset.theme
     || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
-  const nav = useNavigate();
   const loc = useLocation();
+  const [cmd, setCmd] = useState(false);
+  const closeCmd = useCallback(() => setCmd(false), []);
+  // the menu folds to icons on request, and starts folded on narrower laptops
+  const [slim, setSlim] = useState<boolean>(() => {
+    try { const v = localStorage.getItem('rachisu-rail'); if (v) return v === 'slim'; } catch { /* private window */ }
+    return window.matchMedia('(max-width: 1100px) and (min-width: 861px)').matches;
+  });
+  const toggleSlim = () => setSlim((s) => {
+    try { localStorage.setItem('rachisu-rail', s ? 'wide' : 'slim'); } catch { /* private window */ }
+    return !s;
+  });
 
-  useEffect(() => { setRailOpen(false); window.scrollTo(0, 0); }, [loc.pathname]);
+  // a folded menu names each icon beside it on hover or focus; the label sits outside the rail so its scroll box cannot clip it
+  const [tip, setTip] = useState<{ label: string; top: number } | null>(null);
+  const tipFor = (label: string) => {
+    if (!slim || !label) return {};
+    const show = (e: { currentTarget: HTMLElement }) => { const r = e.currentTarget.getBoundingClientRect(); setTip({ label, top: r.top + r.height / 2 }); };
+    return { onMouseEnter: show, onFocus: show, onMouseLeave: () => setTip(null), onBlur: () => setTip(null) };
+  };
+
+  useEffect(() => { setRailOpen(false); setTip(null); window.scrollTo(0, 0); }, [loc.pathname]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setCmd((o) => !o); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
   useEffect(() => {
     if (!toastMsg) return;
     const t = setTimeout(() => setToast(null), toastMsg.kind === 'bad' ? 6000 : 3500);
@@ -97,69 +123,50 @@ function Office({ user, signOut }: { user: User; signOut: () => void }) {
 
   const masterId = project || meta.projects[0]?.id;
   const crumb = crumbFor(loc.pathname);
-  const onSearch = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const q = String(new FormData(e.currentTarget).get('q') || '').trim();
-    if (q) nav(`/tenders/search?q=${encodeURIComponent(q)}`);
+  const groups = railGroups(meta, masterId);
+  const pages: Dest[] = groups.flatMap((g) => g.links.map((l) => ({ to: l.to, label: l.label, group: g.title || 'Overview', icon: l.icon })));
+  const isActive = (to: string, end?: boolean) => {
+    const path = to.split('?')[0];
+    if (path === '/tenders' && /^\/tenders\/\d+/.test(loc.pathname)) return true;
+    return end ? loc.pathname === path : loc.pathname === path || loc.pathname.startsWith(path + '/');
   };
-  const L = ({ to, icon: Icon, children, count, end }: any) => (
-    <NavLink to={to} end={end} className={({ isActive }) => (isActive || (to === '/tenders' && /^\/tenders\/\d+/.test(loc.pathname)) ? 'active' : '')}>
-      <Icon aria-hidden /> {children} {count ? <span className="count">{count}</span> : null}
-    </NavLink>
-  );
 
   return (
     <ScopeContext.Provider value={scope}>
       <a className="skip" href="#content">Skip to content</a>
-      <div className="shell">
+      <div className={`shell ${slim ? 'slim' : ''}`}>
         {railOpen && <div className="rail-scrim" onClick={() => setRailOpen(false)} />}
         <aside className={`rail ${railOpen ? 'open' : ''}`}>
           <div className="rail-brand">
             <span className="mark" aria-hidden>
               <svg viewBox="0 0 32 32" fill="none"><path d="M5 25h22M7 25V12l9-6 9 6v13" stroke="#241B00" strokeWidth="2.4" strokeLinejoin="round" /><path d="M12 25v-7h8v7" stroke="#241B00" strokeWidth="2.4" strokeLinejoin="round" /></svg>
             </span>
-            <div><strong>RACHISU</strong><span>Site office</span></div>
+            <div className="rail-name"><strong>RACHISU</strong><span>Site office</span></div>
           </div>
           <nav aria-label="Main">
-            <div className="rail-group">
-              <L to="/" end icon={LayoutDashboard}>Dashboard</L>
-              <L to="/approvals" icon={CheckSquare} count={meta.pending.all}>Approvals</L>
-            </div>
-            <div className="rail-group">
-              <p>Projects</p>
-              <L to="/projects" end icon={Building2}>All projects</L>
-              {masterId && <L to={`/projects/${masterId}`} icon={FileText}>Project master</L>}
-            </div>
-            <div className="rail-group">
-              <p>Site</p>
-              <L to="/procurement" icon={ShoppingCart}>Procurement</L>
-              <L to="/inventory" icon={Boxes}>Inventory</L>
-              <L to="/attendance" icon={Users}>Attendance</L>
-            </div>
-            <div className="rail-group">
-              <p>Money</p>
-              <L to="/expenses" icon={Receipt}>Expenses</L>
-              <L to="/payments" icon={Banknote}>Payments</L>
-              <L to="/ledger" icon={BookOpen}>Ledger</L>
-              <L to="/gst" icon={Percent}>GST</L>
-              <L to="/accounts" icon={Landmark}>Bank accounts</L>
-            </div>
-            {meta.tenders_available && (
-              <div className="rail-group">
-                <p>Tenders</p>
-                <L to="/tenders" end icon={Gavel}>15 to 50 crore band</L>
-                <L to="/tenders/search" icon={FileSearch}>Search documents</L>
-                {meta.live_available && <L to="/tenders/live" icon={Radio}>Portal list</L>}
+            {groups.map((g, gi) => (
+              <div className="rail-group" key={gi}>
+                {g.title && <p>{g.title}</p>}
+                {g.links.map((l) => {
+                  const on = isActive(l.to, l.end);
+                  const I = l.icon;
+                  return (
+                    <NavLink key={l.label} to={l.to} end={l.end} className={on ? 'active' : ''} aria-current={on ? 'page' : undefined} {...tipFor(l.label)}>
+                      <I aria-hidden />
+                      <span className="rail-l">{l.label}</span>
+                      {l.count ? <span className="count" aria-label={`${l.count} waiting`}>{l.count}</span> : null}
+                    </NavLink>
+                  );
+                })}
               </div>
-            )}
-            <div className="rail-group">
-              <p>Records</p>
-              <L to="/reports" icon={BarChart3}>Reports</L>
-              <L to="/audit" icon={History}>Audit trail</L>
-              <L to={meta.access_requests ? "/settings?tab=users" : "/settings"} icon={Settings} count={meta.access_requests}>Masters and settings</L>
-            </div>
+            ))}
           </nav>
+          <button type="button" className="rail-fold" onClick={toggleSlim} aria-pressed={slim} aria-label={slim ? 'Show menu labels' : 'Fold menu to icons'} {...tipFor(slim ? 'Show menu labels' : '')}>
+            {slim ? <PanelLeftOpen aria-hidden /> : <PanelLeftClose aria-hidden />}
+            <span className="rail-l">Fold menu</span>
+          </button>
         </aside>
+        {slim && tip && <div className="rail-tip" style={{ top: tip.top }} aria-hidden>{tip.label}</div>}
         <div className="main">
           <header className="top">
             <button className="icon-btn menu-btn" onClick={() => setRailOpen(true)} aria-label="Open menu"><Menu /></button>
@@ -172,12 +179,12 @@ function Office({ user, signOut }: { user: User; signOut: () => void }) {
             </div>
             {crumb && <nav className="crumb" aria-label="You are here"><span>{crumb[0]}</span><ChevronRight aria-hidden /><b>{crumb[1]}</b></nav>}
             <div className="spacer" />
-            {meta.tenders_available && (
-              <form onSubmit={onSearch} role="search">
-                <Search aria-hidden />
-                <input name="q" placeholder="Search tender documents" aria-label="Search tender documents" />
-              </form>
-            )}
+            <button type="button" className="find" onClick={() => setCmd(true)} aria-label="Search and jump to (Ctrl K)" aria-keyshortcuts="Control+K">
+              <Search aria-hidden />
+              <span className="find-t">Search or jump to</span>
+              <kbd>Ctrl K</kbd>
+            </button>
+            <NewMenu />
             <button className="icon-btn" onClick={toggleTheme} aria-label={theme === 'dark' ? 'Use light theme' : 'Use dark theme'}>
               {theme === 'dark' ? <Sun /> : <Moon />}
             </button>
@@ -216,9 +223,47 @@ function Office({ user, signOut }: { user: User; signOut: () => void }) {
           </main>
         </div>
       </div>
+      <CommandPalette open={cmd} onClose={closeCmd} pages={pages} />
       {toastMsg && <div className={`toast ${toastMsg.kind}`} role="status">{toastMsg.msg}</div>}
     </ScopeContext.Provider>
   );
+}
+
+type RailLink = { to: string; label: string; icon: any; end?: boolean; count?: number };
+/** The menu, kept as one list so the rail and the command palette always agree. */
+function railGroups(meta: any, masterId: number | undefined): { title?: string; links: RailLink[] }[] {
+  return [
+    { links: [
+      { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
+      { to: '/approvals', label: 'Approvals', icon: CheckSquare, count: meta.pending.all },
+    ] },
+    { title: 'Projects', links: [
+      { to: '/projects', label: 'All projects', icon: Building2, end: true },
+      ...(masterId ? [{ to: `/projects/${masterId}`, label: 'Project master', icon: FileText }] : []),
+    ] },
+    { title: 'Site', links: [
+      { to: '/procurement', label: 'Procurement', icon: ShoppingCart },
+      { to: '/inventory', label: 'Inventory', icon: Boxes },
+      { to: '/attendance', label: 'Attendance', icon: Users },
+    ] },
+    { title: 'Money', links: [
+      { to: '/expenses', label: 'Expenses', icon: Receipt },
+      { to: '/payments', label: 'Payments', icon: Banknote },
+      { to: '/ledger', label: 'Ledger', icon: BookOpen },
+      { to: '/gst', label: 'GST', icon: Percent },
+      { to: '/accounts', label: 'Bank accounts', icon: Landmark },
+    ] },
+    ...(meta.tenders_available ? [{ title: 'Tenders', links: [
+      { to: '/tenders', label: '15 to 50 crore band', icon: Gavel, end: true },
+      { to: '/tenders/search', label: 'Search documents', icon: FileSearch },
+      ...(meta.live_available ? [{ to: '/tenders/live', label: 'Portal list', icon: Radio }] : []),
+    ] }] : []),
+    { title: 'Records', links: [
+      { to: '/reports', label: 'Reports', icon: BarChart3 },
+      { to: '/audit', label: 'Audit trail', icon: History },
+      { to: meta.access_requests ? '/settings?tab=users' : '/settings', label: 'Masters and settings', icon: Settings, count: meta.access_requests },
+    ] },
+  ];
 }
 
 const CRUMBS: [RegExp, string, string][] = [
